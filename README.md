@@ -21,6 +21,10 @@ Copy `ScriptMark-1.0-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.0-u
 - **Photos** from the gallery, **PDF** files, or **typed** answers.
 - Text is read on the phone with ML Kit text recognition. Answers are split by question number ("1.", "2)", "Q3", "4(a)", "(b)").
 
+## Marked copy (red ink)
+Every script has a **marked copy** that looks hand-marked: red ticks and crosses beside each answer (placed using where the text was found on the page), a half-tick for part marks, small ticks over keyword points found, marks in the margin, short comments ("Ans: D", "Missing: carbon dioxide", or Claude's reason), and a circled total with a remark and your initials on page 1. Typed scripts are written onto a lined answer sheet first.
+Turn on **Adjust** to drag any question's marks or tap to edit/hide its comment. Share one script as a PDF, or export the whole class from the scheme menu.
+
 ## Marking scheme import
 Scan/photo/PDF/paste a scheme with one numbered answer per line, e.g.
 ```

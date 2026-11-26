@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -11,31 +12,59 @@ import '../models.dart';
 /// On-device text recognition (Google ML Kit). Runs offline; this is
 /// classic OCR, not generative AI.
 class OcrService {
-  static Future<String> readImage(String path) async {
+  /// Reads one page: its text in reading order, every line's box, and the page size.
+  static Future<OcrPage> readImage(String path, {int page = 0}) async {
     final rec = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final result = await rec.processImage(InputImage.fromFilePath(path));
-      // Sort blocks top-to-bottom, then left-to-right, so answers keep order.
       final blocks = [...result.blocks];
       blocks.sort((a, b) {
         final dy = a.boundingBox.top - b.boundingBox.top;
         if (dy.abs() > 18) return dy.sign.toInt();
         return (a.boundingBox.left - b.boundingBox.left).sign.toInt();
       });
-      return blocks.map((b) => b.lines.map((l) => l.text).join('\n')).join('\n');
+      final lines = <OcrLine>[];
+      for (final b in blocks) {
+        for (final l in b.lines) {
+          final r = l.boundingBox;
+          lines.add(OcrLine(page, l.text, r.left, r.top, r.right, r.bottom));
+        }
+      }
+      var (w, h) = await imageSize(path);
+      // Photos with EXIF rotation report their stored size; ML Kit boxes are upright.
+      final maxR = lines.fold<double>(0, (a, l) => l.r > a ? l.r : a);
+      final maxB = lines.fold<double>(0, (a, l) => l.b > a ? l.b : a);
+      if ((maxR > w * 1.02 || maxB > h * 1.02) && maxR <= h * 1.02 && maxB <= w * 1.02) {
+        (w, h) = (h, w);
+      }
+      return OcrPage(lines.map((l) => l.text).join('\n'), lines, w, h);
     } finally {
       await rec.close();
     }
   }
 
-  static Future<String> readPages(List<String> paths, {void Function(int done, int total)? onProgress}) async {
-    final out = StringBuffer();
+  static Future<(double, double)> imageSize(String path) async {
+    final buf = await ui.ImmutableBuffer.fromFilePath(path);
+    final desc = await ui.ImageDescriptor.encoded(buf);
+    final size = (desc.width.toDouble(), desc.height.toDouble());
+    desc.dispose();
+    buf.dispose();
+    return size;
+  }
+
+  static Future<OcrResult> readPages(List<String> paths, {void Function(int done, int total)? onProgress}) async {
+    final text = StringBuffer();
+    final lines = <OcrLine>[];
+    final sizes = <List<double>>[];
     for (var i = 0; i < paths.length; i++) {
       onProgress?.call(i, paths.length);
-      out.writeln(await readImage(paths[i]));
+      final p = await readImage(paths[i], page: i);
+      text.writeln(p.text);
+      lines.addAll(p.lines);
+      sizes.add([p.width, p.height]);
     }
     onProgress?.call(paths.length, paths.length);
-    return out.toString().trim();
+    return OcrResult(text.toString().trim(), lines, sizes);
   }
 
   /// Renders each page of a PDF to a PNG file so it can be read and shown.
@@ -70,6 +99,20 @@ class OcrService {
       await scanner.close();
     }
   }
+}
+
+class OcrPage {
+  final String text;
+  final List<OcrLine> lines;
+  final double width, height;
+  OcrPage(this.text, this.lines, this.width, this.height);
+}
+
+class OcrResult {
+  final String text;
+  final List<OcrLine> lines;
+  final List<List<double>> sizes;
+  OcrResult(this.text, this.lines, this.sizes);
 }
 
 String describeSource(String s) => switch (s) {

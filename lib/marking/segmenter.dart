@@ -8,7 +8,7 @@ String normQ(String s) =>
 /// Only labels that exist in the scheme are used, so stray numbers in working
 /// are not taken as new questions.
 class Segmenter {
-  static final _marker = RegExp(
+  static final marker = RegExp(
     r'(?:^|(?<=[\s;,]))(?:q(?:uestion)?\.?\s*)?(\d{1,3})\s*(?:\(?([a-h])\))?\s*[.):\-](?![\d])(?:[ \t]*\(([a-h])\))?|'
     r'(?:^|(?<=\n))\s*\(?([a-h]|i{1,3}|iv|v)\)\s*',
     caseSensitive: false,
@@ -16,6 +16,18 @@ class Segmenter {
   );
 
   static Map<String, String> split(String text, Scheme scheme) {
+    final found = labelHits(text, scheme);
+    final out = <String, String>{};
+    for (var i = 0; i < found.length; i++) {
+      final f = found[i];
+      final stop = i + 1 < found.length ? found[i + 1].start : text.length;
+      out[f.qid] = text.substring(f.end, stop).trim();
+    }
+    return _fallback(out, text, scheme);
+  }
+
+  /// Positions in [text] where each scheme question's answer starts.
+  static List<({int start, int end, String qid})> labelHits(String text, Scheme scheme) {
     final byLabel = <String, Question>{
       for (final q in scheme.questions) normQ(q.number): q,
     };
@@ -23,7 +35,7 @@ class Segmenter {
     String? currentMain;
     final used = <String>{};
 
-    for (final m in _marker.allMatches(text)) {
+    for (final m in marker.allMatches(text)) {
       String? label;
       if (m.group(1) != null) {
         final main = m.group(1)!;
@@ -51,12 +63,10 @@ class Segmenter {
       found.add((start: m.start, end: m.end, qid: byLabel[label]!.id));
     }
 
-    final out = <String, String>{};
-    for (var i = 0; i < found.length; i++) {
-      final f = found[i];
-      final stop = i + 1 < found.length ? found[i + 1].start : text.length;
-      out[f.qid] = text.substring(f.end, stop).trim();
-    }
+    return found;
+  }
+
+  static Map<String, String> _fallback(Map<String, String> out, String text, Scheme scheme) {
     // Typed one-question-per-line sheets with no labels: fall back to order.
     if (out.isEmpty) {
       final lines = text.split('\n').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();

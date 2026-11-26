@@ -176,6 +176,10 @@ class QuestionResult {
   String reason;
   MarkMethod method;
   double confidence; // 0..1 how sure the engine is
+  String? comment; // teacher's own red-ink comment (null = automatic)
+  bool hideComment;
+  double annotDx; // teacher's nudge of the red-ink marks, as a fraction of page width
+  double annotDy;
 
   QuestionResult({
     required this.questionId,
@@ -185,6 +189,10 @@ class QuestionResult {
     this.reason = '',
     this.method = MarkMethod.none,
     this.confidence = 1,
+    this.comment,
+    this.hideComment = false,
+    this.annotDx = 0,
+    this.annotDy = 0,
   });
 
   double get score => override ?? autoScore ?? 0;
@@ -199,6 +207,10 @@ class QuestionResult {
         'reason': reason,
         'method': method.name,
         'confidence': confidence,
+        'comment': comment,
+        'hideComment': hideComment,
+        'annotDx': annotDx,
+        'annotDy': annotDy,
       };
 
   factory QuestionResult.fromJson(Map<String, dynamic> j) => QuestionResult(
@@ -210,7 +222,24 @@ class QuestionResult {
         method: MarkMethod.values.firstWhere((m) => m.name == j['method'],
             orElse: () => MarkMethod.none),
         confidence: (j['confidence'] ?? 1).toDouble(),
+        comment: j['comment'],
+        hideComment: j['hideComment'] ?? false,
+        annotDx: (j['annotDx'] ?? 0).toDouble(),
+        annotDy: (j['annotDy'] ?? 0).toDouble(),
       );
+}
+
+/// One line of text found on a scanned page, with its box in page pixels.
+class OcrLine {
+  final int page;
+  final String text;
+  final double l, t, r, b;
+  const OcrLine(this.page, this.text, this.l, this.t, this.r, this.b);
+  double get h => b - t;
+  double get cy => (t + b) / 2;
+  Map<String, dynamic> toJson() => {'p': page, 's': text, 'l': l, 't': t, 'r': r, 'b': b};
+  factory OcrLine.fromJson(Map<String, dynamic> j) => OcrLine(j['p'] ?? 0, j['s'] ?? '',
+      (j['l'] as num).toDouble(), (j['t'] as num).toDouble(), (j['r'] as num).toDouble(), (j['b'] as num).toDouble());
 }
 
 class StudentScript {
@@ -223,6 +252,8 @@ class StudentScript {
   String rawText; // OCR or typed text
   Map<String, QuestionResult> results; // by question id
   String source; // scan, photo, pdf, typed
+  List<OcrLine> layout; // where text sits on each page (for red-ink marking)
+  List<List<double>> pageSizes; // [width, height] per page, in pixels
 
   StudentScript({
     String? id,
@@ -234,10 +265,14 @@ class StudentScript {
     this.rawText = '',
     Map<String, QuestionResult>? results,
     this.source = 'typed',
+    List<OcrLine>? layout,
+    List<List<double>>? pageSizes,
   })  : id = id ?? newId(),
         createdAt = createdAt ?? DateTime.now(),
         pagePaths = pagePaths ?? [],
-        results = results ?? {};
+        results = results ?? {},
+        layout = layout ?? [],
+        pageSizes = pageSizes ?? [];
 
   QuestionResult resultFor(String qid) =>
       results.putIfAbsent(qid, () => QuestionResult(questionId: qid));
@@ -258,6 +293,8 @@ class StudentScript {
         'rawText': rawText,
         'results': results.map((k, v) => MapEntry(k, v.toJson())),
         'source': source,
+        'layout': layout.map((e) => e.toJson()).toList(),
+        'pageSizes': pageSizes,
       };
 
   factory StudentScript.fromJson(Map<String, dynamic> j) => StudentScript(
@@ -272,6 +309,10 @@ class StudentScript {
             k as String,
             QuestionResult.fromJson(Map<String, dynamic>.from(v)))),
         source: j['source'] ?? 'typed',
+        layout: ((j['layout'] ?? []) as List).map((e) => OcrLine.fromJson(Map<String, dynamic>.from(e))).toList(),
+        pageSizes: ((j['pageSizes'] ?? []) as List)
+            .map((e) => (e as List).map((v) => (v as num).toDouble()).toList())
+            .toList(),
       );
 }
 

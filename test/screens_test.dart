@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:scriptmark/marking/engine.dart';
 import 'package:scriptmark/models.dart';
 import 'package:scriptmark/screens/home.dart';
+import 'package:scriptmark/screens/marked_copy.dart';
 import 'package:scriptmark/screens/scheme_detail.dart';
 import 'package:scriptmark/screens/script_review.dart';
 import 'package:scriptmark/screens/scheme_editor.dart';
@@ -17,6 +18,9 @@ import 'package:scriptmark/store.dart';
 import 'package:scriptmark/theme.dart';
 
 Future<void> _fonts() async {
+  for (final f in [('Caveat', 'Caveat-SemiBold.ttf'), ('Kalam', 'Kalam-Regular.ttf')]) {
+    await (FontLoader(f.$1)..addFont(Future.value(ByteData.view(File('assets/fonts/${f.$2}').readAsBytesSync().buffer)))).load();
+  }
   final jak = FontLoader('PlusJakartaSans');
   for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold']) {
     jak.addFont(Future.value(ByteData.view(File('assets/fonts/PlusJakartaSans-$w.ttf').readAsBytesSync().buffer)));
@@ -117,6 +121,11 @@ void main() {
     final s = _demo();
     await shot(t, _app(s, SchemeEditorScreen(scheme: s.schemes[0])), phone, 'editor_phone');
     await shot(t, _app(s, SchemeEditorScreen(scheme: s.schemes[0])), tablet, 'editor_tablet');
+  });
+  testWidgets('marked copy', (t) async {
+    final s = _demo();
+    await shot(t, _app(s, MarkedCopyScreen(scriptId: s.scripts[1].id)), phone, 'marked_phone');
+    await shot(t, _app(s, MarkedCopyScreen(scriptId: s.scripts[1].id)), tablet, 'marked_tablet');
   });
   testWidgets('empty home', (t) async {
     await shot(t, _app(AppStore(), const HomeScreen()), phone, 'home_empty');

@@ -179,6 +179,18 @@ class MarkingEngine {
       v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsPrecision(6).replaceFirst(RegExp(r'0+$'), '');
 
   // ---------- Keywords ----------
+  /// Whether a keyword point appears in [ans] (exactly, or nearly if fuzzy is on).
+  static bool keywordFound(Question q, KeywordPoint k, String ans) {
+    final text = normalize(ans);
+    for (final alt in k.alternatives) {
+      final a = normalize(alt);
+      if (a.isEmpty) continue;
+      if (_containsPhrase(text, a, fuzzy: false)) return true;
+      if (q.fuzzy && _containsPhrase(text, a, fuzzy: true)) return true;
+    }
+    return false;
+  }
+
   static RuleMark _keywords(Question q, String ans) {
     if (q.keywords.isEmpty) return const RuleMark(0, 'No keywords in the scheme', 0);
     final text = normalize(ans);

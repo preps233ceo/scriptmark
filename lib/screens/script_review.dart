@@ -9,6 +9,7 @@ import '../models.dart';
 import '../store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'marked_copy.dart';
 import 'scheme_detail.dart';
 
 class ScriptReviewScreen extends StatefulWidget {
@@ -107,6 +108,13 @@ class _ScriptReviewScreenState extends State<ScriptReviewScreen> {
               ),
             ),
           ]),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFCC1A1A), side: const BorderSide(color: Color(0x55CC1A1A))),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MarkedCopyScreen(scriptId: script.id))),
+            icon: const Icon(Icons.draw_rounded),
+            label: const Text('View marked copy (red ink)'),
+          ),
           const SizedBox(height: 6),
           SwitchListTile(
             dense: true,
@@ -175,6 +183,11 @@ class _ScriptReviewScreenState extends State<ScriptReviewScreen> {
           ]),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Marked copy (red ink)',
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MarkedCopyScreen(scriptId: script.id))),
+            icon: const Icon(Icons.draw_rounded, color: Color(0xFFCC1A1A)),
+          ),
           IconButton(tooltip: 'Rename', onPressed: () => _rename(script), icon: const Icon(Icons.badge_rounded)),
           IconButton(
             tooltip: 'Delete script',

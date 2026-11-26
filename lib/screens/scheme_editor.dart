@@ -323,7 +323,7 @@ class _ImportSchemeSheetState extends State<_ImportSchemeSheet> {
     try {
       final pages = await getPages();
       if (pages.isEmpty) return;
-      final txt = await OcrService.readPages(pages);
+      final txt = (await OcrService.readPages(pages)).text;
       _text.text = [_text.text.trim(), txt].where((e) => e.isNotEmpty).join('\n');
     } catch (e) {
       if (mounted) toast(context, 'Could not read the scheme: $e', error: true);

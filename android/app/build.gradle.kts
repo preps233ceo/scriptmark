@@ -1,8 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Release signing reads android/key.properties (not committed). Without it the
+// release build falls back to the debug key so the project still builds.
+val keyProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 
 android {
     namespace = "com.preps233.scriptmark"
@@ -29,12 +39,6 @@ android {
         versionName = flutter.versionName
     }
 
-    // Release signing reads android/key.properties (not committed). Without it the
-    // release build falls back to the debug key so the project still builds.
-    val keyProps = java.util.Properties().apply {
-        val f = rootProject.file("key.properties")
-        if (f.exists()) f.inputStream().use { load(it) }
-    }
     signingConfigs {
         create("release") {
             if (keyProps.getProperty("storeFile") != null) {

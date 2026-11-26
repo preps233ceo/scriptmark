@@ -1,0 +1,290 @@
+import 'package:uuid/uuid.dart';
+
+const _uuid = Uuid();
+String newId() => _uuid.v4();
+
+/// How a question is marked by the rule engine.
+enum QuestionType { mcq, trueFalse, exact, numeric, keywords, manual }
+
+extension QuestionTypeX on QuestionType {
+  String get label => switch (this) {
+        QuestionType.mcq => 'Multiple choice',
+        QuestionType.trueFalse => 'True / False',
+        QuestionType.exact => 'Exact answer',
+        QuestionType.numeric => 'Numeric',
+        QuestionType.keywords => 'Keywords / points',
+        QuestionType.manual => 'Manual (essay)',
+      };
+
+  String get short => switch (this) {
+        QuestionType.mcq => 'MCQ',
+        QuestionType.trueFalse => 'T/F',
+        QuestionType.exact => 'Exact',
+        QuestionType.numeric => 'Number',
+        QuestionType.keywords => 'Keywords',
+        QuestionType.manual => 'Manual',
+      };
+}
+
+/// One marking point for keyword questions. [text] may hold alternatives
+/// separated by `|`, e.g. "photosynthesis|photo-synthesis".
+class KeywordPoint {
+  String text;
+  double marks;
+  KeywordPoint({required this.text, this.marks = 1});
+
+  List<String> get alternatives =>
+      text.split('|').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+
+  Map<String, dynamic> toJson() => {'text': text, 'marks': marks};
+  factory KeywordPoint.fromJson(Map<String, dynamic> j) => KeywordPoint(
+      text: j['text'] ?? '', marks: (j['marks'] ?? 1).toDouble());
+}
+
+class Question {
+  String id;
+  String number; // "1", "2a", ...
+  QuestionType type;
+  String prompt; // optional question text
+  String answer; // MCQ letter(s), T/F, exact text (| alternatives), number
+  double marks;
+  double tolerance; // numeric tolerance
+  bool tolerancePercent;
+  List<KeywordPoint> keywords;
+  bool fuzzy; // tolerate spelling / OCR slips
+  String guidance; // free-text notes for the teacher / Claude
+
+  Question({
+    String? id,
+    required this.number,
+    this.type = QuestionType.mcq,
+    this.prompt = '',
+    this.answer = '',
+    this.marks = 1,
+    this.tolerance = 0,
+    this.tolerancePercent = false,
+    List<KeywordPoint>? keywords,
+    this.fuzzy = true,
+    this.guidance = '',
+  })  : id = id ?? newId(),
+        keywords = keywords ?? [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'number': number,
+        'type': type.name,
+        'prompt': prompt,
+        'answer': answer,
+        'marks': marks,
+        'tolerance': tolerance,
+        'tolerancePercent': tolerancePercent,
+        'keywords': keywords.map((e) => e.toJson()).toList(),
+        'fuzzy': fuzzy,
+        'guidance': guidance,
+      };
+
+  factory Question.fromJson(Map<String, dynamic> j) => Question(
+        id: j['id'],
+        number: j['number'] ?? '',
+        type: QuestionType.values.firstWhere((t) => t.name == j['type'],
+            orElse: () => QuestionType.manual),
+        prompt: j['prompt'] ?? '',
+        answer: j['answer'] ?? '',
+        marks: (j['marks'] ?? 1).toDouble(),
+        tolerance: (j['tolerance'] ?? 0).toDouble(),
+        tolerancePercent: j['tolerancePercent'] ?? false,
+        keywords: ((j['keywords'] ?? []) as List)
+            .map((e) => KeywordPoint.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        fuzzy: j['fuzzy'] ?? true,
+        guidance: j['guidance'] ?? '',
+      );
+
+  Question copy() => Question.fromJson(toJson())..id = newId();
+
+  /// Human readable summary of the expected answer.
+  String get expectedSummary {
+    switch (type) {
+      case QuestionType.keywords:
+        return keywords.map((k) => '${k.text} (${fmtMark(k.marks)})').join(', ');
+      case QuestionType.numeric:
+        final tol = tolerance == 0
+            ? ''
+            : ' ± ${fmtMark(tolerance)}${tolerancePercent ? '%' : ''}';
+        return '$answer$tol';
+      case QuestionType.manual:
+        return guidance.isEmpty ? 'Marked by teacher' : guidance;
+      default:
+        return answer;
+    }
+  }
+}
+
+class Scheme {
+  String id;
+  String title;
+  String subject;
+  String className;
+  DateTime createdAt;
+  List<Question> questions;
+  int colorIndex;
+
+  Scheme({
+    String? id,
+    required this.title,
+    this.subject = '',
+    this.className = '',
+    DateTime? createdAt,
+    List<Question>? questions,
+    this.colorIndex = 0,
+  })  : id = id ?? newId(),
+        createdAt = createdAt ?? DateTime.now(),
+        questions = questions ?? [];
+
+  double get totalMarks => questions.fold(0, (a, q) => a + q.marks);
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'subject': subject,
+        'className': className,
+        'createdAt': createdAt.toIso8601String(),
+        'questions': questions.map((e) => e.toJson()).toList(),
+        'colorIndex': colorIndex,
+      };
+
+  factory Scheme.fromJson(Map<String, dynamic> j) => Scheme(
+        id: j['id'],
+        title: j['title'] ?? 'Untitled',
+        subject: j['subject'] ?? '',
+        className: j['className'] ?? '',
+        createdAt: DateTime.tryParse(j['createdAt'] ?? '') ?? DateTime.now(),
+        questions: ((j['questions'] ?? []) as List)
+            .map((e) => Question.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        colorIndex: j['colorIndex'] ?? 0,
+      );
+}
+
+enum MarkMethod { rule, claude, teacher, none }
+
+class QuestionResult {
+  String questionId;
+  String studentAnswer;
+  double? autoScore; // from rule engine or Claude
+  double? override; // teacher's mark
+  String reason;
+  MarkMethod method;
+  double confidence; // 0..1 how sure the engine is
+
+  QuestionResult({
+    required this.questionId,
+    this.studentAnswer = '',
+    this.autoScore,
+    this.override,
+    this.reason = '',
+    this.method = MarkMethod.none,
+    this.confidence = 1,
+  });
+
+  double get score => override ?? autoScore ?? 0;
+  bool get needsReview =>
+      override == null && (autoScore == null || confidence < 0.6);
+
+  Map<String, dynamic> toJson() => {
+        'questionId': questionId,
+        'studentAnswer': studentAnswer,
+        'autoScore': autoScore,
+        'override': override,
+        'reason': reason,
+        'method': method.name,
+        'confidence': confidence,
+      };
+
+  factory QuestionResult.fromJson(Map<String, dynamic> j) => QuestionResult(
+        questionId: j['questionId'],
+        studentAnswer: j['studentAnswer'] ?? '',
+        autoScore: (j['autoScore'] as num?)?.toDouble(),
+        override: (j['override'] as num?)?.toDouble(),
+        reason: j['reason'] ?? '',
+        method: MarkMethod.values.firstWhere((m) => m.name == j['method'],
+            orElse: () => MarkMethod.none),
+        confidence: (j['confidence'] ?? 1).toDouble(),
+      );
+}
+
+class StudentScript {
+  String id;
+  String schemeId;
+  String studentName;
+  String studentId;
+  DateTime createdAt;
+  List<String> pagePaths; // stored images of the scanned script
+  String rawText; // OCR or typed text
+  Map<String, QuestionResult> results; // by question id
+  String source; // scan, photo, pdf, typed
+
+  StudentScript({
+    String? id,
+    required this.schemeId,
+    required this.studentName,
+    this.studentId = '',
+    DateTime? createdAt,
+    List<String>? pagePaths,
+    this.rawText = '',
+    Map<String, QuestionResult>? results,
+    this.source = 'typed',
+  })  : id = id ?? newId(),
+        createdAt = createdAt ?? DateTime.now(),
+        pagePaths = pagePaths ?? [],
+        results = results ?? {};
+
+  QuestionResult resultFor(String qid) =>
+      results.putIfAbsent(qid, () => QuestionResult(questionId: qid));
+
+  double total(Scheme s) =>
+      s.questions.fold(0, (a, q) => a + (results[q.id]?.score ?? 0));
+
+  int reviewCount(Scheme s) =>
+      s.questions.where((q) => results[q.id]?.needsReview ?? true).length;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'schemeId': schemeId,
+        'studentName': studentName,
+        'studentId': studentId,
+        'createdAt': createdAt.toIso8601String(),
+        'pagePaths': pagePaths,
+        'rawText': rawText,
+        'results': results.map((k, v) => MapEntry(k, v.toJson())),
+        'source': source,
+      };
+
+  factory StudentScript.fromJson(Map<String, dynamic> j) => StudentScript(
+        id: j['id'],
+        schemeId: j['schemeId'],
+        studentName: j['studentName'] ?? 'Student',
+        studentId: j['studentId'] ?? '',
+        createdAt: DateTime.tryParse(j['createdAt'] ?? '') ?? DateTime.now(),
+        pagePaths: List<String>.from(j['pagePaths'] ?? []),
+        rawText: j['rawText'] ?? '',
+        results: ((j['results'] ?? {}) as Map).map((k, v) => MapEntry(
+            k as String,
+            QuestionResult.fromJson(Map<String, dynamic>.from(v)))),
+        source: j['source'] ?? 'typed',
+      );
+}
+
+String fmtMark(double v) {
+  if (v == v.roundToDouble()) return v.toInt().toString();
+  return v.toStringAsFixed(1);
+}
+
+String gradeFor(double pct) {
+  if (pct >= 80) return 'A';
+  if (pct >= 70) return 'B';
+  if (pct >= 60) return 'C';
+  if (pct >= 50) return 'D';
+  if (pct >= 40) return 'E';
+  return 'F';
+}

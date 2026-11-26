@@ -1,0 +1,92 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:scriptmark/marking/engine.dart';
+import 'package:scriptmark/marking/segmenter.dart';
+import 'package:scriptmark/models.dart';
+
+void main() {
+  group('rule engine', () {
+    test('mcq', () {
+      final q = Question(number: '1', type: QuestionType.mcq, answer: 'B', marks: 1);
+      expect(MarkingEngine.mark(q, 'B').score, 1);
+      expect(MarkingEngine.mark(q, '(b)').score, 1);
+      expect(MarkingEngine.mark(q, 'Answer: B').score, 1);
+      expect(MarkingEngine.mark(q, 'C').score, 0);
+      expect(MarkingEngine.mark(q, 'A C').score, 0);
+    });
+    test('true false', () {
+      final q = Question(number: '2', type: QuestionType.trueFalse, answer: 'False', marks: 1);
+      expect(MarkingEngine.mark(q, 'F').score, 1);
+      expect(MarkingEngine.mark(q, 'false').score, 1);
+      expect(MarkingEngine.mark(q, 'Flase').score, 1);
+      expect(MarkingEngine.mark(q, 'True').score, 0);
+    });
+    test('numeric with working and tolerance', () {
+      final q = Question(number: '3', type: QuestionType.numeric, answer: '9.8', marks: 2, tolerance: 0.1);
+      expect(MarkingEngine.mark(q, 'g = 9.81 m/s2').score, 2);
+      expect(MarkingEngine.mark(q, 'F = ma = 2 x 4.9 = 9.8').score, 2);
+      expect(MarkingEngine.mark(q, '10.5').score, 0);
+      final p = Question(number: '4', type: QuestionType.numeric, answer: '1200', marks: 1, tolerance: 5, tolerancePercent: true);
+      expect(MarkingEngine.mark(p, '1,230 J').score, 1);
+    });
+    test('exact with alternatives and fuzzy', () {
+      final q = Question(number: '5', type: QuestionType.exact, answer: 'mitochondria|mitochondrion', marks: 1);
+      expect(MarkingEngine.mark(q, 'Mitochondria').score, 1);
+      expect(MarkingEngine.mark(q, 'mitochondrion.').score, 1);
+      expect(MarkingEngine.mark(q, 'mitochondira').score, 1);
+      expect(MarkingEngine.mark(q, 'nucleus').score, 0);
+    });
+    test('keywords', () {
+      final q = Question(number: '6', type: QuestionType.keywords, marks: 3, keywords: [
+        KeywordPoint(text: 'chlorophyll'),
+        KeywordPoint(text: 'sunlight|light energy'),
+        KeywordPoint(text: 'carbon dioxide|co2'),
+      ]);
+      expect(MarkingEngine.mark(q, 'Plants use light energy and chlorophyl to make food').score, 2);
+      expect(MarkingEngine.mark(q, 'needs sunlight, CO2 and chlorophyll').score, 3);
+      expect(MarkingEngine.mark(q, 'water').score, 0);
+    });
+  });
+
+  group('segmenter', () {
+    final scheme = Scheme(title: 't', questions: [
+      Question(number: '1', answer: 'A'),
+      Question(number: '2', answer: 'C'),
+      Question(number: '3a', type: QuestionType.exact, answer: 'x'),
+      Question(number: '3b', type: QuestionType.exact, answer: 'y'),
+      Question(number: '4', type: QuestionType.numeric, answer: '3.5'),
+    ]);
+    test('splits numbered answers and sub-parts', () {
+      const text = 'Name: Kofi\n1. A\n2) c\n3. (a) evaporation\n(b) condensation\n4. 7/2 = 3.5';
+      final r = Segmenter.split(text, scheme);
+      expect(r[scheme.questions[0].id], 'A');
+      expect(r[scheme.questions[1].id], 'c');
+      expect(r[scheme.questions[2].id], 'evaporation');
+      expect(r[scheme.questions[3].id], 'condensation');
+      expect(r[scheme.questions[4].id], '7/2 = 3.5');
+    });
+    test('inline MCQ row', () {
+      final s = Scheme(title: 't', questions: [Question(number: '1'), Question(number: '2'), Question(number: '3')]);
+      final r = Segmenter.split('1. B 2. D 3. A', s);
+      expect(r[s.questions[1].id], 'D');
+    });
+  });
+
+  group('scheme parser', () {
+    test('parses mixed scheme text', () {
+      final qs = SchemeParser.parse('1. B\n2. True\n3. 9.8 [2]\n4. chlorophyll; sunlight; carbon dioxide\n5. Accra');
+      expect(qs.length, 5);
+      expect(qs[0].type, QuestionType.mcq);
+      expect(qs[1].type, QuestionType.trueFalse);
+      expect(qs[2].type, QuestionType.numeric);
+      expect(qs[2].marks, 2);
+      expect(qs[3].type, QuestionType.keywords);
+      expect(qs[3].keywords.length, 3);
+      expect(qs[3].marks, 3);
+      expect(qs[4].type, QuestionType.exact);
+    });
+    test('answer key row', () {
+      final qs = SchemeParser.parse('1. A  2. C  3. D  4. B');
+      expect(qs.map((q) => q.answer).join(), 'ACDB');
+    });
+  });
+}

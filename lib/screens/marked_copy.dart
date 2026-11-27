@@ -352,7 +352,7 @@ class _MarkedCopyScreenState extends State<MarkedCopyScreen> {
 }
 
 class MarkedPdf {
-  static Future<File> build(Scheme scheme, List<StudentScript> scripts, {String teacher = '', void Function(String)? onStatus}) async {
+  static Future<File> build(Scheme scheme, List<StudentScript> scripts, {String teacher = '', void Function(String)? onStatus, Directory? dir}) async {
     final doc = pw.Document();
     for (final sc in scripts) {
       onStatus?.call('Marking ${sc.studentName}…');
@@ -383,7 +383,7 @@ class MarkedPdf {
         ));
       }
     }
-    final dir = await getTemporaryDirectory();
+    dir ??= await getTemporaryDirectory();
     final name = scripts.length == 1
         ? '${scripts.first.studentName}_${scheme.title}_marked'
         : '${scheme.title}_marked_scripts';

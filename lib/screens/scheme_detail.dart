@@ -14,7 +14,7 @@ import '../services/ocr.dart';
 import '../store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
-import 'marked_copy.dart';
+import '../widgets/export_sheet.dart';
 import 'scheme_editor.dart';
 import 'script_review.dart';
 
@@ -59,10 +59,7 @@ class _SchemeDetailScreenState extends State<SchemeDetailScreen> with SingleTick
                   if (v == 'remark') await _remarkAll(scheme, scripts);
                   if (v == 'csv') await ExportService.shareCsv(scheme, scripts);
                   if (v == 'pdf') await _pdf(scheme, scripts);
-                  if (v == 'marked' && context.mounted) {
-                    await runWithProgress(context, 'Preparing marked scripts…', (st) => MarkedPdf.share(scheme, scripts,
-                        teacher: store.settings.teacherName, onStatus: (m) => st.value = m));
-                  }
+                  if (v == 'marked' && context.mounted) await showExportSheet(context, scheme, scripts);
                   if (v == 'delete' && context.mounted) {
                     if (await confirm(context, 'Delete "${scheme.title}"?', 'The scheme and its ${scripts.length} scripts will be removed from this phone.')) {
                       await store.deleteScheme(scheme.id);
@@ -74,7 +71,7 @@ class _SchemeDetailScreenState extends State<SchemeDetailScreen> with SingleTick
                   PopupMenuItem(value: 'remark', child: Text('Re-mark all with rules')),
                   PopupMenuItem(value: 'csv', child: Text('Export CSV')),
                   PopupMenuItem(value: 'pdf', child: Text('Export PDF report')),
-                  PopupMenuItem(value: 'marked', child: Text('Export marked scripts (red ink)')),
+                  PopupMenuItem(value: 'marked', child: Text('Export scripts (scans / red ink, ZIP)')),
                   PopupMenuItem(value: 'delete', child: Text('Delete scheme')),
                 ],
               ),

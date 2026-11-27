@@ -9,6 +9,7 @@ import '../models.dart';
 import '../store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/export_sheet.dart';
 import 'marked_copy.dart';
 import 'scheme_detail.dart';
 
@@ -214,6 +215,11 @@ class _ScriptReviewScreenState extends State<ScriptReviewScreen> {
             tooltip: 'Marked copy (red ink)',
             onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MarkedCopyScreen(scriptId: script.id))),
             icon: const Icon(Icons.draw_rounded, color: Color(0xFFCC1A1A)),
+          ),
+          IconButton(
+            tooltip: 'Export script',
+            onPressed: () => showExportSheet(context, scheme, [script], single: true),
+            icon: const Icon(Icons.ios_share_rounded),
           ),
           IconButton(tooltip: 'Rename', onPressed: () => _rename(script), icon: const Icon(Icons.badge_rounded)),
           IconButton(

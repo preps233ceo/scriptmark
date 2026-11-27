@@ -186,6 +186,32 @@ class RedInk {
   }
 
   // ---------------- layout ----------------
+  /// Top-left of the free rectangle of [size] closest to [near], between
+  /// [from] and [to] on the page, that touches no OCR line. Null if none.
+  static Offset? _blankSpot(List<OcrLine> lines, Size size,
+      {required double from, required double to, required double pw, required double u, required Offset near, bool tight = false}) {
+    // OCR often misses some handwritten lines, so a gap only counts as blank
+    // paper if it is clear by about a line height above and below.
+    final hs = [for (final l in lines) l.h]..sort();
+    final vpad = tight ? u * 0.6 : max(u * 0.8, hs.isEmpty ? 0.0 : hs[hs.length ~/ 2] * 1.6);
+    final pad = u * 0.8;
+    final boxes = [for (final l in lines) Rect.fromLTRB(l.l - pad, l.t - vpad, l.r + pad, l.b + vpad)];
+    Offset? best;
+    var bestD = double.infinity;
+    for (var y = from; y + size.height <= to; y += u) {
+      for (var x = pw * 0.88 - size.width; x >= u * 3; x -= u * 2) {
+        final r = Rect.fromLTWH(x, y, size.width, size.height);
+        if (boxes.any((b) => b.overlaps(r))) continue;
+        final d = (Offset(r.right, r.center.dy) - near).distance;
+        if (d < bestD) {
+          bestD = d;
+          best = Offset(x, y);
+        }
+      }
+    }
+    return best;
+  }
+
   static MarkedScript build(Scheme scheme, StudentScript sc, {String teacher = ''}) {
     final synthetic = sc.pagePaths.isEmpty;
     final lines = synthetic ? sheetLines(scheme, sc) : [...sc.layout];
@@ -299,6 +325,27 @@ class RedInk {
           commentAt = Offset(tick.dx + u * 4, tick.dy - u * 1.2);
         } else {
           commentAt = Offset(max(fl.l, u * 4), ll.b + lh * 0.1);
+        }
+        if (!synthetic && comment != null) {
+          // On a real scan, keep the comment off the student's writing: if
+          // the usual spot is written on, look for blank paper near the answer.
+          final pageLines = sorted.where((l) => l.page == page).toList();
+          final w = commentSize > 0 ? needed * commentSize / (u * 3.6) : min(needed, pw * 0.6);
+          final here = Rect.fromLTWH(commentAt.dx, commentAt.dy, w, u * 4.2);
+          if (pageLines.any((l) => Rect.fromLTRB(l.l, l.t, l.r, l.b).overlaps(here))) {
+            final stopY = next != null && sorted[lineAt(next.start)].page == page
+                ? sorted[lineAt(next.start)].t
+                : pages[page].height * 0.92;
+            final size = Size(min(needed, pw * 0.6), u * 4.2);
+            final spot = _blankSpot(pageLines, size, from: max(u * 2, fl.t - u * 8), to: stopY, pw: pw, u: u, near: tick) ??
+                // A full page: settle for any clear gap on it, such as the top edge.
+                _blankSpot(pageLines, size,
+                    from: u * 1.5, to: pages[page].height * 0.92, pw: pw, u: u, near: tick, tight: true);
+            if (spot != null) {
+              commentAt = spot;
+              commentSize = needed > pw * 0.6 ? u * 3.6 * pw * 0.6 / needed : 0;
+            }
+          }
         }
         if (next != null && lineAt(next.start) == first) {
           // inline answers (e.g. "1. B  2. D"): comment above the answer instead

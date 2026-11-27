@@ -64,6 +64,18 @@ void main() {
       expect(r[scheme.questions[3].id], 'condensation');
       expect(r[scheme.questions[4].id], '7/2 = 3.5');
     });
+    test('printed exam labels without a dot: "1 (a)", "(b)"', () {
+      final s = Scheme(title: 't', questions: [
+        for (final n in ['1(a)', '1(b)', '2(a)', '2(b)']) Question(number: n, type: QuestionType.manual),
+      ]);
+      const text = 'Paper 2\n1 hour 30 minutes\n1 (a) Explain two reasons\nlack of capital\n'
+          '(b) Explain why the factors matter\nexperience\n2 (a) Explain two reasons\nmeet needs\n(b) State the advantages\nquality';
+      final r = Segmenter.split(text, s);
+      expect(r[s.questions[0].id], 'Explain two reasons\nlack of capital');
+      expect(r[s.questions[1].id], 'Explain why the factors matter\nexperience');
+      expect(r[s.questions[2].id], 'Explain two reasons\nmeet needs');
+      expect(r[s.questions[3].id], 'State the advantages\nquality');
+    });
     test('inline MCQ row', () {
       final s = Scheme(title: 't', questions: [Question(number: '1'), Question(number: '2'), Question(number: '3')]);
       final r = Segmenter.split('1. B 2. D 3. A', s);

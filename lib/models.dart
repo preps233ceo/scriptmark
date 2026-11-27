@@ -53,6 +53,9 @@ class Question {
   List<KeywordPoint> keywords;
   bool fuzzy; // tolerate spelling / OCR slips
   String guidance; // free-text notes for the teacher / Claude
+  /// Most marks available per assessment objective ("AO1".."AO4"); empty if
+  /// the question is not split by AO.
+  Map<String, double> ao;
 
   Question({
     String? id,
@@ -66,8 +69,10 @@ class Question {
     List<KeywordPoint>? keywords,
     this.fuzzy = true,
     this.guidance = '',
+    Map<String, double>? ao,
   })  : id = id ?? newId(),
-        keywords = keywords ?? [];
+        keywords = keywords ?? [],
+        ao = ao ?? {};
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -81,6 +86,7 @@ class Question {
         'keywords': keywords.map((e) => e.toJson()).toList(),
         'fuzzy': fuzzy,
         'guidance': guidance,
+        if (ao.isNotEmpty) 'ao': ao,
       };
 
   factory Question.fromJson(Map<String, dynamic> j) => Question(
@@ -98,7 +104,10 @@ class Question {
             .toList(),
         fuzzy: j['fuzzy'] ?? true,
         guidance: j['guidance'] ?? '',
+        ao: _aoMap(j['ao']),
       );
+
+  bool get hasAo => ao.values.any((v) => v > 0);
 
   Question copy() => Question.fromJson(toJson())..id = newId();
 
@@ -180,6 +189,10 @@ class QuestionResult {
   bool hideComment;
   double annotDx; // teacher's nudge of the red-ink marks, as a fraction of page width
   double annotDy;
+  /// Marks awarded per assessment objective; empty unless marked by AO.
+  Map<String, double> ao;
+  /// Phrases on the page underlined as earning an AO (K, App, An, Ev).
+  List<AoHighlight> highlights;
 
   QuestionResult({
     required this.questionId,
@@ -193,7 +206,17 @@ class QuestionResult {
     this.hideComment = false,
     this.annotDx = 0,
     this.annotDy = 0,
-  });
+    Map<String, double>? ao,
+    List<AoHighlight>? highlights,
+  })  : ao = ao ?? {},
+        highlights = highlights ?? [];
+
+  /// Sets the mark for one AO; the question's mark becomes the AO total.
+  void setAo(String key, double v) {
+    ao[key] = v;
+    override = ao.values.fold<double>(0, (a, b) => a + b);
+    method = MarkMethod.teacher;
+  }
 
   double get score => override ?? autoScore ?? 0;
   bool get needsReview =>
@@ -211,6 +234,8 @@ class QuestionResult {
         'hideComment': hideComment,
         'annotDx': annotDx,
         'annotDy': annotDy,
+        if (ao.isNotEmpty) 'ao': ao,
+        if (highlights.isNotEmpty) 'highlights': highlights.map((h) => h.toJson()).toList(),
       };
 
   factory QuestionResult.fromJson(Map<String, dynamic> j) => QuestionResult(
@@ -226,7 +251,23 @@ class QuestionResult {
         hideComment: j['hideComment'] ?? false,
         annotDx: (j['annotDx'] ?? 0).toDouble(),
         annotDy: (j['annotDy'] ?? 0).toDouble(),
+        ao: _aoMap(j['ao']),
+        highlights: ((j['highlights'] ?? []) as List)
+            .map((e) => AoHighlight.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
       );
+}
+
+/// A phrase in the student's writing underlined in red and labelled with the
+/// assessment objective it earned. Box in page pixels, like [OcrLine].
+class AoHighlight {
+  final String ao; // "AO1".."AO4"
+  final int page;
+  final double l, t, r, b;
+  const AoHighlight(this.ao, this.page, this.l, this.t, this.r, this.b);
+  Map<String, dynamic> toJson() => {'ao': ao, 'p': page, 'l': l, 't': t, 'r': r, 'b': b};
+  factory AoHighlight.fromJson(Map<String, dynamic> j) => AoHighlight(j['ao'] ?? 'AO1', j['p'] ?? 0,
+      (j['l'] as num).toDouble(), (j['t'] as num).toDouble(), (j['r'] as num).toDouble(), (j['b'] as num).toDouble());
 }
 
 /// One line of text found on a scanned page, with its box in page pixels.
@@ -328,4 +369,30 @@ String gradeFor(double pct) {
   if (pct >= 50) return 'D';
   if (pct >= 40) return 'E';
   return 'F';
+}
+
+/// Cambridge-style assessment objectives, with the short labels teachers
+/// write in the margin.
+const aoKeys = ['AO1', 'AO2', 'AO3', 'AO4'];
+const aoShort = {'AO1': 'K', 'AO2': 'App', 'AO3': 'An', 'AO4': 'Ev'};
+const aoNames = {'AO1': 'Knowledge', 'AO2': 'Application', 'AO3': 'Analysis', 'AO4': 'Evaluation'};
+
+Map<String, double> _aoMap(dynamic j) => j is Map
+    ? {for (final e in j.entries) e.key.toString(): (e.value as num).toDouble()}
+    : <String, double>{};
+
+/// Marks available and awarded per AO across a whole script.
+({Map<String, double> max, Map<String, double> got}) aoTotals(Scheme scheme, StudentScript sc) {
+  final mx = <String, double>{}, got = <String, double>{};
+  for (final q in scheme.questions) {
+    if (!q.hasAo) continue;
+    final r = sc.resultFor(q.id);
+    for (final k in aoKeys) {
+      final m = q.ao[k] ?? 0;
+      if (m <= 0) continue;
+      mx[k] = (mx[k] ?? 0) + m;
+      got[k] = (got[k] ?? 0) + (r.ao[k] ?? 0);
+    }
+  }
+  return (max: mx, got: got);
 }

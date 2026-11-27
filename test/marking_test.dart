@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scriptmark/marking/engine.dart';
+import 'package:scriptmark/marking/red_ink.dart';
 import 'package:scriptmark/marking/segmenter.dart';
 import 'package:scriptmark/models.dart';
 
@@ -100,5 +101,35 @@ void main() {
       final qs = SchemeParser.parse('1. A  2. C  3. D  4. B');
       expect(qs.map((q) => q.answer).join(), 'ACDB');
     });
+  });
+
+  test('assessment objective marks', () {
+    final q = Question(number: '1(a)', type: QuestionType.manual, marks: 8, ao: {'AO1': 2, 'AO2': 2, 'AO3': 4});
+    final s = Scheme(title: 'P2', questions: [q, Question(number: '2', marks: 1)]);
+    final sc = StudentScript(schemeId: s.id, studentName: 'A');
+    final r = sc.resultFor(q.id)
+      ..setAo('AO1', 2)
+      ..setAo('AO2', 1)
+      ..setAo('AO3', 3);
+    expect(r.score, 6);
+    final t = aoTotals(s, sc);
+    expect(t.max, {'AO1': 2.0, 'AO2': 2.0, 'AO3': 4.0});
+    expect(t.got['AO3'], 3);
+    final back = Question.fromJson(q.toJson());
+    expect(back.ao['AO3'], 4);
+    expect(QuestionResult.fromJson(r.toJson()).ao['AO2'], 1);
+    expect(Question(number: '3').toJson().containsKey('ao'), isFalse);
+  });
+
+  test('locates a quoted phrase for an AO underline', () {
+    const lines = [
+      OcrLine(0, 'Reason 1: lack of capital', 0, 0, 250, 20),
+      OcrLine(0, 'she has been a sole trader for 10 years', 0, 30, 390, 50),
+    ];
+    final h = RedInk.locate(lines, 'sole trader for 10 years', 'AO2')!;
+    expect(h.t, 30);
+    expect(h.l, greaterThan(100));
+    expect(h.r, closeTo(390, 15));
+    expect(RedInk.locate(lines, 'photosynthesis', 'AO1'), isNull);
   });
 }

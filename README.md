@@ -3,7 +3,7 @@
 Flutter Android app for teachers: set up a marking scheme, scan or upload student scripts, and mark them against the scheme.
 
 ## Install
-Copy `ScriptMark-1.0-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.0-universal.apk` if it will not install) to the phone and open it (allow "Install unknown apps" for your file manager or browser). Android 7.0+.
+Copy `ScriptMark-1.2-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.2-universal.apk` if it will not install) to the phone and open it (allow "Install unknown apps" for your file manager or browser). Android 7.0+.
 
 ## How marking works
 - **Rule marking (no AI, offline).** Each question has a type:
@@ -15,6 +15,13 @@ Copy `ScriptMark-1.0-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.0-u
   - *Manual*: essays and open answers, marked by the teacher (or by Claude).
 - Low-confidence marks are flagged **Check**. Every mark can be overridden, and every extracted answer edited.
 - **Optional Claude marking.** Add your own Anthropic API key in Settings (stored in Android's encrypted keystore). Claude reads the page images and the scheme and returns a mark and reason per question. Default model: Claude Opus 5.5; Sonnet 5.5 and Haiku 5.5 are cheaper options.
+
+## Assessment objectives (K, App, An, Ev)
+- In a question, open **Assessment objectives** and split its marks into AO1 Knowledge, AO2 Application, AO3 Analysis and AO4 Evaluation (they must add up to the question's marks).
+- On the review screen each AO gets its own stepper, and the script shows AO totals. Claude marking also returns an AO split and quotes the words that earned each AO.
+- On the marked copy, each question's AO marks are written down the margin under its mark, and the AO totals sit under the circled total.
+- Turn on **AO** on the marked copy and draw a line under the words that earned a mark, then pick K, App, An or Ev. Tap a line to remove it. Claude's quotes are underlined automatically where the text was read on the page.
+- The class CSV and PDF report include AO totals.
 
 ## Getting scripts in
 - **Scan**: Google ML Kit document scanner (edge detection, auto-crop, perspective fix, multiple pages). Needs Google Play services.

@@ -108,6 +108,15 @@ class _ScriptReviewScreenState extends State<ScriptReviewScreen> {
               ),
             ),
           ]),
+          if (aoTotals(scheme, script).max.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final k in aoKeys)
+                if (aoTotals(scheme, script).max.containsKey(k))
+                  Tag('$k ${aoNames[k]} ${fmtMark(aoTotals(scheme, script).got[k] ?? 0)}/${fmtMark(aoTotals(scheme, script).max[k]!)}',
+                      color: Theme.of(context).colorScheme.primary),
+            ]),
+          ],
           const SizedBox(height: 10),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFCC1A1A), side: const BorderSide(color: Color(0x55CC1A1A))),
@@ -147,7 +156,25 @@ class _ScriptReviewScreenState extends State<ScriptReviewScreen> {
             _save();
           },
           onOverride: (v) {
-            script.resultFor(q.id).override = v;
+            final r = script.resultFor(q.id);
+            r.override = v;
+            if (v == null) {
+              r.ao.clear();
+            } else if (q.hasAo && (v == 0 || v == q.marks)) {
+              for (final k in aoKeys) {
+                if ((q.ao[k] ?? 0) > 0) r.ao[k] = v == 0 ? 0 : q.ao[k]!;
+              }
+            } else {
+              r.ao.clear(); // a plain mark replaces the AO split
+            }
+            _save();
+          },
+          onAo: (k, v) {
+            final r = script.resultFor(q.id);
+            for (final key in aoKeys) {
+              if ((q.ao[key] ?? 0) > 0) r.ao.putIfAbsent(key, () => 0);
+            }
+            r.setAo(k, v);
             _save();
           },
         ),
@@ -225,6 +252,7 @@ class _QuestionCard extends StatelessWidget {
   final int accent;
   final ValueChanged<String> onAnswerChanged;
   final ValueChanged<double?> onOverride;
+  final void Function(String ao, double v) onAo;
   const _QuestionCard({
     super.key,
     required this.question,
@@ -233,6 +261,7 @@ class _QuestionCard extends StatelessWidget {
     required this.accent,
     required this.onAnswerChanged,
     required this.onOverride,
+    required this.onAo,
   });
 
   @override
@@ -290,6 +319,29 @@ class _QuestionCard extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(child: Text(r.reason, style: t.bodySmall)),
             ]),
+          ],
+          if (q.hasAo) ...[
+            const SizedBox(height: 10),
+            for (final k in aoKeys)
+              if ((q.ao[k] ?? 0) > 0)
+                Row(children: [
+                  SizedBox(width: 44, child: Text(k, style: t.labelLarge)),
+                  Expanded(child: Text(aoNames[k]!, style: t.bodySmall)),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: (r.ao[k] ?? 0) <= 0 ? null : () => onAo(k, (r.ao[k] ?? 0) - 1),
+                    icon: const Icon(Icons.remove_circle_outline_rounded),
+                  ),
+                  SizedBox(
+                    width: 48,
+                    child: Text('${fmtMark(r.ao[k] ?? 0)}/${fmtMark(q.ao[k]!)}', textAlign: TextAlign.center, style: t.titleSmall),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: (r.ao[k] ?? 0) >= q.ao[k]! ? null : () => onAo(k, (r.ao[k] ?? 0) + 1),
+                    icon: const Icon(Icons.add_circle_outline_rounded),
+                  ),
+                ]),
           ],
           const SizedBox(height: 10),
           Row(children: [

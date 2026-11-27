@@ -18,10 +18,13 @@ class ExportService {
 
   static String buildCsv(Scheme scheme, List<StudentScript> scripts) {
     final b = StringBuffer();
+    final aoMax = scripts.isEmpty ? <String, double>{} : aoTotals(scheme, scripts.first).max;
+    final aoCols = [for (final k in aoKeys) if (aoMax.containsKey(k)) k];
     final header = [
       'Student',
       'Student ID',
       ...scheme.questions.map((q) => 'Q${q.number} (/${fmtMark(q.marks)})'),
+      for (final k in aoCols) '$k ${aoNames[k]} (/${fmtMark(aoMax[k]!)})',
       'Total (/${fmtMark(scheme.totalMarks)})',
       'Percent',
       'Grade',
@@ -34,6 +37,7 @@ class ExportService {
         s.studentName,
         s.studentId,
         ...scheme.questions.map((q) => fmtMark(s.results[q.id]?.score ?? 0)),
+        for (final k in aoCols) fmtMark(aoTotals(scheme, s).got[k] ?? 0),
         fmtMark(total),
         pct.toStringAsFixed(1),
         gradeFor(pct),
@@ -67,6 +71,8 @@ class ExportService {
     final doc = pw.Document(theme: await _theme());
     final date = DateFormat('d MMM yyyy').format(DateTime.now());
     final totals = scripts.map((s) => s.total(scheme)).toList();
+    final aoMax = scripts.isEmpty ? <String, double>{} : aoTotals(scheme, scripts.first).max;
+    final aoCols = [for (final k in aoKeys) if (aoMax.containsKey(k)) k];
     final avg = totals.isEmpty ? 0.0 : totals.reduce((a, b) => a + b) / totals.length;
     final tm = scheme.totalMarks == 0 ? 1.0 : scheme.totalMarks;
 
@@ -100,12 +106,13 @@ class ExportService {
         ]),
         pw.SizedBox(height: 16),
         pw.TableHelper.fromTextArray(
-          headers: ['#', 'Student', 'Total', '%', 'Grade'],
+          headers: ['#', 'Student', for (final k in aoCols) aoShort[k]!, 'Total', '%', 'Grade'],
           data: [
             for (var i = 0; i < scripts.length; i++)
               [
                 '${i + 1}',
                 scripts[i].studentName,
+                for (final k in aoCols) '${fmtMark(aoTotals(scheme, scripts[i]).got[k] ?? 0)}/${fmtMark(aoMax[k]!)}',
                 '${fmtMark(totals[i])} / ${fmtMark(scheme.totalMarks)}',
                 (totals[i] / tm * 100).toStringAsFixed(1),
                 gradeFor(totals[i] / tm * 100),
@@ -115,7 +122,7 @@ class ExportService {
           headerDecoration: const pw.BoxDecoration(color: _accent),
           cellStyle: const pw.TextStyle(fontSize: 10),
           oddRowDecoration: const pw.BoxDecoration(color: _soft),
-          cellAlignments: {0: pw.Alignment.center, 2: pw.Alignment.centerRight, 3: pw.Alignment.centerRight, 4: pw.Alignment.center},
+          cellAlignments: {0: pw.Alignment.center},
         ),
         pw.SizedBox(height: 20),
         pw.Text('Question analysis', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: _ink)),

@@ -53,3 +53,5 @@ app.*.map.json
 android/key.properties
 .env
 android/build/
+test/failures/
+test/zz_*

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 
 import '../marking/segmenter.dart';
+import '../marking/red_ink.dart';
 import '../models.dart';
 
 class ClaudeModelOption {
@@ -28,7 +29,10 @@ class ClaudeMark {
   final double awarded;
   final String reason;
   final double confidence;
-  ClaudeMark(this.number, this.studentAnswer, this.awarded, this.reason, this.confidence);
+  final Map<String, double> ao; // marks per assessment objective
+  final List<(String, String)> evidence; // (AO, words quoted from the answer)
+  ClaudeMark(this.number, this.studentAnswer, this.awarded, this.reason, this.confidence,
+      [this.ao = const {}, this.evidence = const []]);
 }
 
 class ClaudeResult {
@@ -64,8 +68,31 @@ class ClaudeService {
             'awarded': {'type': 'number'},
             'reason': {'type': 'string'},
             'confidence': {'type': 'number'},
+            'ao_marks': {
+              'type': 'object',
+              'properties': {
+                'AO1': {'type': 'number'},
+                'AO2': {'type': 'number'},
+                'AO3': {'type': 'number'},
+                'AO4': {'type': 'number'},
+              },
+              'required': ['AO1', 'AO2', 'AO3', 'AO4'],
+              'additionalProperties': false,
+            },
+            'ao_evidence': {
+              'type': 'array',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'ao': {'type': 'string', 'enum': ['AO1', 'AO2', 'AO3', 'AO4']},
+                  'quote': {'type': 'string'},
+                },
+                'required': ['ao', 'quote'],
+                'additionalProperties': false,
+              },
+            },
           },
-          'required': ['number', 'student_answer', 'awarded', 'reason', 'confidence'],
+          'required': ['number', 'student_answer', 'awarded', 'reason', 'confidence', 'ao_marks', 'ao_evidence'],
           'additionalProperties': false,
         },
       },
@@ -81,6 +108,11 @@ class ClaudeService {
     for (final q in s.questions) {
       b.writeln('');
       b.writeln('Question ${q.number} [${q.type.label}, max ${fmtMark(q.marks)} marks]');
+      if (q.hasAo) {
+        b.writeln('  Assessment objectives (max): ' +
+            [for (final k in aoKeys) if ((q.ao[k] ?? 0) > 0) '$k ${aoNames[k]} ${fmtMark(q.ao[k]!)}'].join(', ') +
+            '. Split "awarded" across these in ao_marks; the AO marks must add up to "awarded".');
+      }
       if (q.prompt.isNotEmpty) b.writeln('  Question text: ${q.prompt}');
       switch (q.type) {
         case QuestionType.keywords:
@@ -163,7 +195,10 @@ class ClaudeService {
       'system': 'You are an experienced, fair examiner. You mark student scripts strictly against the '
           'marking scheme you are given: award marks only for points the scheme credits, accept '
           'equivalent wording and correct spelling slips where the meaning is clear, and never invent '
-          'marking points. When handwriting is unreadable, say so in the reason and use low confidence.',
+          'marking points. When handwriting is unreadable, say so in the reason and use low confidence. '
+          'In ao_marks, give 0 for every assessment objective the question does not list. In ao_evidence, '
+          'for each AO mark given, quote the 2 to 8 words of the student\'s own writing (copied exactly as '
+          'written, one line of writing) that earned it; leave it empty when the question has no AOs.',
       'output_config': {
         'effort': 'medium',
         'format': {'type': 'json_schema', 'schema': _schema},
@@ -216,6 +251,14 @@ class ClaudeService {
         ((q['awarded'] ?? 0) as num).toDouble(),
         (q['reason'] ?? '').toString(),
         ((q['confidence'] ?? 0.7) as num).toDouble().clamp(0, 1).toDouble(),
+        {
+          for (final e in ((q['ao_marks'] ?? {}) as Map).entries)
+            if (e.value is num) e.key.toString(): (e.value as num).toDouble(),
+        },
+        [
+          for (final e in ((q['ao_evidence'] ?? []) as List))
+            if (e is Map) ((e['ao'] ?? '').toString(), (e['quote'] ?? '').toString()),
+        ],
       );
     }).toList();
     final name = (parsed['student_name'] ?? '').toString().trim();
@@ -245,6 +288,19 @@ class ClaudeService {
       res.reason = m.reason;
       res.confidence = m.confidence;
       res.method = MarkMethod.claude;
+      if (q.hasAo && res.override == null) {
+        res.ao = {
+          for (final k in aoKeys)
+            if ((q.ao[k] ?? 0) > 0) k: (m.ao[k] ?? 0).clamp(0, q.ao[k]!).toDouble(),
+        };
+        // Underline the quoted words where they were found on the scan.
+        if (script.layout.isNotEmpty) {
+          res.highlights = [
+            for (final e in m.evidence)
+              if ((q.ao[e.$1] ?? 0) > 0) ?RedInk.locate(script.layout, e.$2, e.$1),
+          ];
+        }
+      }
       if (m.studentAnswer.isNotEmpty) res.studentAnswer = m.studentAnswer;
     }
     if (r.studentName != null && script.studentName.startsWith('Student ')) {

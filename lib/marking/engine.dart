@@ -259,6 +259,8 @@ class MarkingEngine {
     return false;
   }
 
+  static double similar(String a, String b) => _similar(a, b);
+
   static double _similar(String a, String b) {
     if (a == b) return 1;
     if (a.isEmpty || b.isEmpty) return 0;

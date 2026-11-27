@@ -45,7 +45,7 @@ AppStore _demo() {
       KeywordPoint(text: 'sunlight|light energy'),
       KeywordPoint(text: 'carbon dioxide|co2'),
     ]),
-    Question(number: '6', type: QuestionType.manual, marks: 4, guidance: 'Explain the water cycle'),
+    Question(number: '6', type: QuestionType.manual, marks: 4, guidance: 'Explain the water cycle', ao: {'AO1': 1, 'AO3': 2, 'AO4': 1}),
   ]);
   final maths = Scheme(title: 'Core Maths Quiz 3', subject: 'Mathematics', className: 'SHS 1A', colorIndex: 1, questions: [
     for (var i = 1; i <= 10; i++) Question(number: '$i', type: QuestionType.mcq, answer: 'ABCD'[i % 4]),
@@ -68,7 +68,12 @@ AppStore _demo() {
       sc.resultFor(bio.questions[j].id).studentAnswer = answers[i][j];
     }
     MarkingEngine.markScript(bio, sc);
-    if (i < 3) sc.resultFor(bio.questions[5].id).override = 3.0 - i;
+    if (i < 3) {
+      sc.resultFor(bio.questions[5].id)
+        ..setAo('AO1', 1)
+        ..setAo('AO3', 2.0 - i)
+        ..setAo('AO4', i == 0 ? 1 : 0);
+    }
     s.scripts.add(sc);
   }
   for (var i = 0; i < 3; i++) {

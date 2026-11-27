@@ -36,6 +36,7 @@ class QuestionInk {
   final double unit; // 1% of the page width
   final double commentSize;
   final int seed;
+  final String aoText; // e.g. "K2 App2 An3 Ev1", written down the margin
   const QuestionInk({
     required this.qid,
     required this.page,
@@ -49,6 +50,7 @@ class QuestionInk {
     required this.unit,
     required this.seed,
     this.commentSize = 0,
+    this.aoText = '',
   });
 
   QuestionInk shifted(Offset d) => QuestionInk(
@@ -64,6 +66,7 @@ class QuestionInk {
         unit: unit,
         seed: seed,
         commentSize: commentSize,
+        aoText: aoText,
       );
 
   /// Area the teacher can grab to move this question's marks.
@@ -85,6 +88,8 @@ class MarkedScript {
   final List<QuestionInk> marks;
   final String totalText;
   final String remark;
+  final String aoSummary; // e.g. "K 21/24  App 15/16 ...", empty if not marked by AO
+  final List<({String qid, AoHighlight h})> highlights;
   final String studentName;
   final String title;
   final bool synthetic;
@@ -94,6 +99,8 @@ class MarkedScript {
     required this.marks,
     required this.totalText,
     required this.remark,
+    this.aoSummary = '',
+    this.highlights = const [],
     required this.studentName,
     required this.title,
     required this.synthetic,
@@ -210,6 +217,40 @@ class RedInk {
       }
     }
     return best;
+  }
+
+  /// Finds [quote] in the OCR lines and returns an underline for it: the
+  /// best-matching line, trimmed to the matched words.
+  static AoHighlight? locate(List<OcrLine> lines, String quote, String ao) {
+    final qw = MarkingEngine.normalize(quote).split(' ').where((w) => w.length > 1).toList();
+    if (qw.isEmpty) return null;
+    OcrLine? best;
+    var bestScore = 0.0;
+    var span = (0, 0);
+    for (final l in lines) {
+      final lw = MarkingEngine.normalize(l.text).split(' ');
+      var hits = 0, first = -1, last = -1;
+      for (var i = 0; i < lw.length; i++) {
+        if (qw.any((w) => MarkingEngine.similar(w, lw[i]) >= 0.75)) {
+          hits++;
+          if (first < 0) first = i;
+          last = i;
+        }
+      }
+      final score = hits / qw.length;
+      if (score > bestScore) {
+        bestScore = score;
+        best = l;
+        span = (first, last);
+      }
+    }
+    if (best == null || bestScore < 0.5) return null;
+    final words = MarkingEngine.normalize(best.text).split(' ');
+    final chars = max(1, words.join(' ').length);
+    final startC = words.take(span.$1).fold<int>(0, (a, w) => a + w.length + 1);
+    final endC = words.take(span.$2 + 1).fold<int>(0, (a, w) => a + w.length + 1) - 1;
+    final w = best.r - best.l;
+    return AoHighlight(ao, best.page, best.l + w * startC / chars, best.t, best.l + w * endC / chars, best.b);
   }
 
   static MarkedScript build(Scheme scheme, StudentScript sc, {String teacher = ''}) {
@@ -390,6 +431,9 @@ class RedInk {
         unit: u,
         seed: seed,
         commentSize: commentSize,
+        aoText: q.hasAo && r.ao.isNotEmpty
+            ? [for (final k in aoKeys) if ((q.ao[k] ?? 0) > 0) '${aoShort[k]}${fmtMark(r.ao[k] ?? 0)}'].join(' ')
+            : '',
       );
       if (r.annotDx != 0 || r.annotDy != 0) {
         final pw = pages[page].width;
@@ -406,6 +450,16 @@ class RedInk {
       marks: marks,
       totalText: '${fmtMark(total)}/${fmtMark(scheme.totalMarks)}',
       remark: remarkFor(total / tm * 100),
+      aoSummary: () {
+        final t = aoTotals(scheme, sc);
+        return [for (final k in aoKeys) if (t.max.containsKey(k)) '${aoShort[k]} ${fmtMark(t.got[k] ?? 0)}/${fmtMark(t.max[k]!)}']
+            .join('   ');
+      }(),
+      highlights: [
+        for (final q in scheme.questions)
+          for (final h in sc.resultFor(q.id).highlights)
+            if (!synthetic && h.page < pages.length) (qid: q.id, h: h),
+      ],
       studentName: sc.studentName,
       title: scheme.title,
       synthetic: synthetic,
@@ -448,6 +502,18 @@ class RedInkPainter {
       if (q.comment != null && q.comment!.isNotEmpty) {
         _write(c, q.comment!, q.commentAt, q.cs, rnd);
       }
+      if (q.aoText.isNotEmpty) {
+        // One AO per line down the margin, under the mark, as examiners do.
+        var y = q.margin.dy + q.unit * 4.6;
+        for (final part in q.aoText.split(' ')) {
+          _write(c, part, Offset(q.margin.dx, y), q.unit * 2.9, rnd, center: true);
+          y += q.unit * 3.1;
+        }
+      }
+    }
+
+    for (final x in m.highlights.where((x) => x.h.page == page)) {
+      paintHighlight(c, x.h, u, Random(x.h.l.round() ^ x.h.t.round()), pen);
     }
 
     if (page == 0) {
@@ -469,7 +535,28 @@ class RedInkPainter {
       }
       final rp = _text(remark, u * 4.2);
       _write(c, remark, Offset(centre.dx - rw - u * 2.5 - rp.width, centre.dy + rh * 0.35), u * 4.2, rnd, rotate: -0.05);
+      if (m.aoSummary.isNotEmpty) {
+        // AO totals listed under the ring, one per line.
+        var y = centre.dy + rh * 0.62 + u * 3.2;
+        for (final part in m.aoSummary.split('   ')) {
+          _write(c, part, Offset(centre.dx, y), u * 3.4, rnd, center: true);
+          y += u * 3.6;
+        }
+      }
     }
+  }
+
+  /// Red underline beneath a phrase, with its AO label (K, App, An, Ev) at the end.
+  static void paintHighlight(Canvas c, AoHighlight h, double u, Random rnd, Paint pen) {
+    final y = h.b + u * 0.25;
+    final path = Path()..moveTo(h.l, y + _j(rnd, u * 0.2));
+    final n = max(2, ((h.r - h.l) / (u * 6)).round());
+    for (var i = 1; i <= n; i++) {
+      path.lineTo(h.l + (h.r - h.l) * i / n, y + _j(rnd, u * 0.25));
+    }
+    c.drawPath(path, pen..strokeWidth = u * 0.32);
+    final label = aoShort[h.ao] ?? h.ao;
+    _write(c, label, Offset(h.r + u * 0.5, h.b - u * 2.6), u * 3.0, rnd);
   }
 
   static void _paintSheet(Canvas c, MarkedScript m, int page, PageSpec spec) {

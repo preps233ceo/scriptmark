@@ -27,6 +27,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
   late Question q;
   late final TextEditingController _num, _answer, _marks, _tol, _prompt, _guide;
   final List<(TextEditingController, TextEditingController)> _kw = [];
+  late final Map<String, TextEditingController> _ao;
 
   @override
   void initState() {
@@ -42,7 +43,10 @@ class _QuestionEditorState extends State<_QuestionEditor> {
       _kw.add((TextEditingController(text: k.text), TextEditingController(text: fmtMark(k.marks))));
     }
     if (_kw.isEmpty) _addKw();
+    _ao = {for (final k in aoKeys) k: TextEditingController(text: (q.ao[k] ?? 0) > 0 ? fmtMark(q.ao[k]!) : '')};
   }
+
+  double get _aoSum => _ao.values.fold(0, (a, c) => a + (double.tryParse(c.text.trim()) ?? 0));
 
   void _addKw() => _kw.add((TextEditingController(), TextEditingController(text: '1')));
 
@@ -64,6 +68,14 @@ class _QuestionEditorState extends State<_QuestionEditor> {
         .toList();
     q.marks = double.tryParse(_marks.text.trim()) ?? (q.type == QuestionType.keywords ? _kwSum : 1);
     if (q.type == QuestionType.mcq) q.answer = q.answer.toUpperCase();
+    q.ao = {
+      for (final e in _ao.entries)
+        if ((double.tryParse(e.value.text.trim()) ?? 0) > 0) e.key: double.parse(e.value.text.trim()),
+    };
+    if (q.hasAo && _aoSum != q.marks) {
+      toast(context, 'AO marks add up to ${fmtMark(_aoSum)}, but the question is worth ${fmtMark(q.marks)}', error: true);
+      return;
+    }
     Navigator.pop(context, q);
   }
 
@@ -125,6 +137,32 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                 minLines: 2,
                 decoration: const InputDecoration(labelText: 'Marker guidance', hintText: 'Shown to you, and to Claude if used'),
               ),
+              const SizedBox(height: 8),
+            ],
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            initiallyExpanded: q.hasAo,
+            title: const Text('Assessment objectives (optional)'),
+            subtitle: Text(_aoSum > 0 ? 'AO marks: ${fmtMark(_aoSum)} of ${_marks.text}' : 'Split the marks into AO1 to AO4'),
+            children: [
+              Row(children: [
+                for (final k in aoKeys) ...[
+                  Expanded(
+                    child: TextField(
+                      controller: _ao[k],
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      textAlign: TextAlign.center,
+                      decoration: InputDecoration(labelText: k, helperText: aoNames[k], isDense: true),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  if (k != aoKeys.last) const SizedBox(width: 8),
+                ],
+              ]),
+              const SizedBox(height: 6),
+              Text('With a split, you mark each AO on the review screen, and the red ink shows K, App, An and Ev in the margin.',
+                  style: t.bodySmall),
               const SizedBox(height: 8),
             ],
           ),

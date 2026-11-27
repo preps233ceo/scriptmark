@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -26,6 +27,8 @@ class MarkedCopyScreen extends StatefulWidget {
 
 class _MarkedCopyScreenState extends State<MarkedCopyScreen> {
   bool _adjust = false;
+  bool _ao = false; // underline phrases and label them K / App / An / Ev
+  Offset? _dragA, _dragB; // current underline being drawn, in page pixels
   String? _selected;
   int _page = 0;
   bool _preparing = false;
@@ -93,7 +96,7 @@ class _MarkedCopyScreenState extends State<MarkedCopyScreen> {
               ]),
             )
           : PageView.builder(
-              physics: _adjust ? const NeverScrollableScrollPhysics() : null,
+              physics: _adjust || _ao ? const NeverScrollableScrollPhysics() : null,
               onPageChanged: (i) => setState(() => _page = i),
               itemCount: m.pages.length,
               itemBuilder: (c, i) => _pageView(m, i, sc, scheme, teacher),
@@ -105,15 +108,36 @@ class _MarkedCopyScreenState extends State<MarkedCopyScreen> {
           child: Row(children: [
             Expanded(
               child: Text(
-                _adjust ? 'Drag marks to move them. Tap one to edit its comment.' : 'Pinch to zoom. Turn on Adjust to move marks.',
+                _ao
+                    ? 'Draw a line under the words that earned a mark, then pick K, App, An or Ev. Tap a line to remove it.'
+                    : _adjust
+                        ? 'Drag marks to move them. Tap one to edit its comment.'
+                        : 'Pinch to zoom. Turn on Adjust to move marks.',
                 style: const TextStyle(color: Colors.white70, fontSize: 12.5),
               ),
             ),
             const SizedBox(width: 10),
+            if (scheme.questions.any((q) => q.hasAo) && m.pages.any((p) => p.imagePath != null)) ...[
+              FilterChip(
+                selected: _ao,
+                onSelected: (v) => setState(() {
+                  _ao = v;
+                  if (v) _adjust = false;
+                  _selected = null;
+                }),
+                avatar: Icon(Icons.format_underlined_rounded, size: 18, color: _ao ? Colors.white : inkRed),
+                label: const Text('AO'),
+                selectedColor: inkRed,
+                showCheckmark: false,
+                labelStyle: TextStyle(color: _ao ? Colors.white : null, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(width: 8),
+            ],
             FilterChip(
               selected: _adjust,
               onSelected: (v) => setState(() {
                 _adjust = v;
+                if (v) _ao = false;
                 _selected = null;
               }),
               avatar: Icon(Icons.open_with_rounded, size: 18, color: _adjust ? Colors.white : AppColors.indigo),
@@ -169,17 +193,108 @@ class _MarkedCopyScreenState extends State<MarkedCopyScreen> {
                   onPanEnd: (_) => context.read<AppStore>().save(),
                 ),
               ),
+          if (_ao) ...[
+            if (_dragA != null && _dragB != null)
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _UnderlinePreview(_draft(spec)!, s),
+                ),
+              ),
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) => _tapHighlight(sc, scheme, m, i, d.localPosition / s),
+                onPanStart: (d) => setState(() => _dragA = _dragB = d.localPosition / s),
+                onPanUpdate: (d) => setState(() => _dragB = d.localPosition / s),
+                onPanEnd: (_) => _finishHighlight(sc, scheme, m, i, spec),
+              ),
+            ),
+          ],
         ]),
       );
       return Center(
         child: InteractiveViewer(
-          panEnabled: !_adjust,
-          scaleEnabled: !_adjust,
+          panEnabled: !_adjust && !_ao,
+          scaleEnabled: !_adjust && !_ao,
           maxScale: 5,
           child: page,
         ),
       );
     });
+  }
+
+  /// The underline being drawn: the finger traces under the words.
+  Rect? _draft(PageSpec spec) {
+    if (_dragA == null || _dragB == null) return null;
+    final u = spec.width / 100;
+    final l = min(_dragA!.dx, _dragB!.dx), r = max(_dragA!.dx, _dragB!.dx);
+    final b = max(_dragA!.dy, _dragB!.dy);
+    return Rect.fromLTRB(l, b - u * 3, r, b);
+  }
+
+  /// The question whose answer is on [page] just above [y].
+  String? _questionAt(Scheme scheme, MarkedScript m, int page, double y) {
+    final withAo = {for (final q in scheme.questions) if (q.hasAo) q.id};
+    final marks = m.marks.where((q) => withAo.contains(q.qid)).toList();
+    QuestionInk? best;
+    for (final q in marks) {
+      final before = q.page < page || (q.page == page && q.margin.dy <= y + 20);
+      if (before && (best == null || q.page > best.page || (q.page == best.page && q.margin.dy > best.margin.dy))) best = q;
+    }
+    return best?.qid ?? (marks.isEmpty ? null : marks.first.qid);
+  }
+
+  Future<void> _finishHighlight(StudentScript sc, Scheme scheme, MarkedScript m, int page, PageSpec spec) async {
+    final rect = _draft(spec);
+    setState(() => _dragA = _dragB = null);
+    if (rect == null || rect.width < spec.width / 40) return;
+    var qid = _questionAt(scheme, m, page, rect.bottom);
+    if (qid == null) return;
+    final aoQs = scheme.questions.where((q) => q.hasAo).toList();
+    final picked = await showModalBottomSheet<(String, String)>(
+      context: context,
+      builder: (c) => StatefulBuilder(builder: (c, set) {
+        final q = aoQs.firstWhere((e) => e.id == qid, orElse: () => aoQs.first);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('What did this earn?', style: Theme.of(c).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final e in aoQs)
+                ChoiceChip(label: Text('Q${e.number}'), selected: e.id == q.id, onSelected: (_) => set(() => qid = e.id)),
+            ]),
+            const SizedBox(height: 14),
+            Wrap(spacing: 10, runSpacing: 10, children: [
+              for (final k in aoKeys)
+                if ((q.ao[k] ?? 0) > 0)
+                  FilledButton.tonal(
+                    onPressed: () => Navigator.pop(c, (q.id, k)),
+                    child: Text('${aoShort[k]}  ·  ${aoNames[k]}'),
+                  ),
+            ]),
+          ]),
+        );
+      }),
+    );
+    if (picked == null || !mounted) return;
+    sc.resultFor(picked.$1).highlights.add(AoHighlight(picked.$2, page, rect.left, rect.top, rect.right, rect.bottom));
+    await context.read<AppStore>().save();
+    setState(() {});
+  }
+
+  Future<void> _tapHighlight(StudentScript sc, Scheme scheme, MarkedScript m, int page, Offset p) async {
+    final u = m.pages[page].width / 100;
+    for (final x in m.highlights.where((x) => x.h.page == page)) {
+      final hit = Rect.fromLTRB(x.h.l, x.h.t, x.h.r + u * 8, x.h.b + u * 1.5).inflate(u);
+      if (!hit.contains(p)) continue;
+      final ok = await confirm(context, 'Remove this ${aoShort[x.h.ao]} line?', 'The underline and its label are taken off the marked copy.');
+      if (!ok || !mounted) return;
+      sc.resultFor(x.qid).highlights.remove(x.h);
+      await context.read<AppStore>().save();
+      setState(() {});
+      return;
+    }
   }
 
   Future<void> _edit(StudentScript sc, Scheme scheme, String qid) async {
@@ -281,4 +396,21 @@ class MarkedPdf {
     final f = await build(scheme, scripts, teacher: teacher, onStatus: onStatus);
     await SharePlus.instance.share(ShareParams(files: [XFile(f.path, mimeType: 'application/pdf')], subject: '${scheme.title} marked scripts'));
   }
+}
+
+class _UnderlinePreview extends CustomPainter {
+  final Rect r;
+  final double scale;
+  _UnderlinePreview(this.r, this.scale);
+  @override
+  void paint(Canvas c, Size size) {
+    c.drawLine(Offset(r.left, r.bottom) * scale, Offset(r.right, r.bottom) * scale,
+        Paint()
+          ..color = inkRed.withValues(alpha: 0.8)
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round);
+  }
+
+  @override
+  bool shouldRepaint(_UnderlinePreview old) => old.r != r;
 }

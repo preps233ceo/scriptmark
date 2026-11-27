@@ -1,4 +1,5 @@
 import '../models.dart';
+import 'cambridge.dart';
 
 /// Normalises a question label such as "Q1(a)", "1 a" or "1a." to "1a".
 String normQ(String s) =>
@@ -91,6 +92,7 @@ class SchemeParser {
       caseSensitive: false);
 
   static List<Question> parse(String text) {
+    if (CambridgeParser.looks(text)) return CambridgeParser.parse(text);
     final qs = <Question>[];
     final inline = RegExp(r'(\d{1,3})\s*[.):\-]\s*([A-Ha-h])\b(?=\s+\d{1,3}\s*[.):\-]|\s*$)');
     for (final raw in text.split('\n')) {

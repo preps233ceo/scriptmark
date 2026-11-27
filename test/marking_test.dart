@@ -1,3 +1,7 @@
+import 'package:scriptmark/services/ocr.dart';
+import 'package:scriptmark/marking/cambridge.dart';
+import 'dart:io';
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scriptmark/marking/engine.dart';
 import 'package:scriptmark/marking/red_ink.dart';
@@ -131,5 +135,67 @@ void main() {
     expect(h.l, greaterThan(100));
     expect(h.r, closeTo(390, 15));
     expect(RedInk.locate(lines, 'photosynthesis', 'AO1'), isNull);
+  });
+
+  group('cambridge scheme', () {
+    test('reads a Paper 2 style table and skips the marking principles', () {
+      const text = r'''Generic Marking Principles
+1. Marks must be awarded in line with the specific content of the mark scheme.
+2. Marks awarded are always whole marks.
+ Question                     Answer                                   Marks
+    1(a)       Explain two possible reasons why Bethany wants the business to     8
+               remain small.
+               Award 1 mark for each relevant reason (maximum of two reasons):
+               •   to stay as her own boss
+               •   lack of capital to expand
+    1(b)       Explain why the following three factors are important to Bethany      12
+                Level                            Description                             Marks
+                  3     Sound application of knowledge and understanding of              9–12
+ Question                     Answer                                   Marks
+    1(b)       Relevant points might include:
+               •   Knowledge of new technology
+    2(a)       Identify four fixed costs a business might have.   4 | Only award the first four.
+               Points might include:
+               •   Rent/rates/storage costs
+               •   Insurance
+               •   Advertising
+               •   Salaries
+    2(b)       Calculate the working capital.
+               Correct answer: $140 million [2]
+               2
+''';
+      expect(CambridgeParser.looks(text), isTrue);
+      final qs = SchemeParser.parse(text);
+      expect(qs.map((q) => q.number), ['1(a)', '1(b)', '2(a)', '2(b)']);
+      expect(qs.map((q) => q.marks), [8, 12, 4, 2]);
+      expect(qs[0].prompt, 'Explain two possible reasons why Bethany wants the business to remain small.');
+      expect(qs[1].type, QuestionType.manual);
+      expect(qs[1].guidance, contains('Knowledge of new technology'));
+      expect(qs[1].ao, {'AO1': 3.0, 'AO2': 2.0, 'AO3': 3.0, 'AO4': 4.0});
+      expect(qs[2].type, QuestionType.keywords);
+      expect(qs[2].keywords.first.text, 'rent|rates|storage costs');
+      expect(qs[3].type, QuestionType.numeric);
+      expect(qs[3].answer, '140');
+      for (final q in qs) {
+        expect(q.ao.values.fold<double>(0, (a, b) => a + b), q.marks);
+      }
+    });
+    test('bundled schemes load and add up to 80', () {
+      for (final f in ['assets/schemes/7115_11_june2024.json', 'assets/schemes/7115_02_specimen.json']) {
+        final j = jsonDecode(File(f).readAsStringSync()) as Map<String, dynamic>;
+        final s = Scheme.fromJson({...j, 'questions': j['questions']});
+        expect(s.totalMarks, 80);
+        expect(s.questions.every((q) => q.hasAo), isTrue);
+      }
+    });
+    test('rebuilds table rows from OCR line boxes', () {
+      const lines = [
+        OcrLine(0, '1(a)', 10, 100, 40, 120),
+        OcrLine(0, 'Explain two reasons', 80, 102, 300, 121),
+        OcrLine(0, '8', 600, 99, 610, 119),
+        OcrLine(0, 'Award 1 mark', 80, 140, 200, 160),
+      ];
+      expect(OcrService.rowsText(lines), '1(a)   Explain two reasons   8\nAward 1 mark');
+    });
   });
 }

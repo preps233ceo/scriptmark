@@ -3,7 +3,7 @@
 Flutter Android app for teachers: set up a marking scheme, scan or upload student scripts, and mark them against the scheme.
 
 ## Install
-Copy `ScriptMark-1.2-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.2-universal.apk` if it will not install) to the phone and open it (allow "Install unknown apps" for your file manager or browser). Android 7.0+.
+Copy `ScriptMark-1.3-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.3-universal.apk` if it will not install) to the phone and open it (allow "Install unknown apps" for your file manager or browser). Android 7.0+.
 
 ## How marking works
 - **Rule marking (no AI, offline).** Each question has a type:
@@ -41,6 +41,10 @@ Scan/photo/PDF/paste a scheme with one numbered answer per line, e.g.
 4. chlorophyll; sunlight; carbon dioxide
 ```
 The app guesses each question's type and marks; check them before use.
+
+**Cambridge mark schemes** (tables with Question / Answer / Marks columns, e.g. 7115 Paper 1 and Paper 2) are recognised automatically. The app rebuilds the table rows, skips the Generic Marking Principles pages, turns pages printed sideways the right way up, and creates one question per part (1(a), 1(b)…) with its marks, the scheme text as guidance and a suggested AO split. Level-based questions are set to teacher marking with the level descriptors kept as guidance. Check the AO splits and any keyword lists before marking.
+
+**Ready-made schemes:** in Import scheme, tap *Ready-made* to add Business Studies 7115/11 Paper 1 (June 2024) or 7115/02 Paper 2 (Specimen), each with 80 marks and AO splits, without scanning anything.
 
 ## Google Drive backup (one-time setup)
 Backups go to the app's private Drive folder (`appDataFolder`). Google requires the app to be registered:

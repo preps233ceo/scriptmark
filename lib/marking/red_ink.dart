@@ -321,7 +321,7 @@ class RedInk {
                   ? MarkKind.zero
                   : MarkKind.partial;
       final comment = r.hideComment ? null : (r.comment ?? autoComment(q, r));
-      final seed = q.id.hashCode ^ sc.id.hashCode;
+      final seed = '${q.number}|${sc.studentName}'.hashCode;
       final h = byQ[q.id];
       final marginText = hasMark ? fmtMark(score) : '';
 

@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
@@ -71,15 +73,26 @@ class _SchemeEditorScreenState extends State<SchemeEditorScreen> {
   }
 
   Future<void> _import() async {
-    final text = await showModalBottomSheet<String>(
+    final res = await showModalBottomSheet<Object>(
       context: context,
       isScrollControlled: true,
       builder: (_) => const _ImportSchemeSheet(),
     );
-    if (text == null || text.trim().isEmpty || !mounted) return;
-    final parsed = SchemeParser.parse(text);
+    if (res == null || !mounted) return;
+    List<Question> parsed;
+    if (res is Map<String, dynamic>) {
+      // A ready-made scheme bundled with the app.
+      parsed = ((res['questions'] ?? []) as List).map((e) => Question.fromJson(Map<String, dynamic>.from(e))).toList();
+      if (_title.text.trim().isEmpty) _title.text = res['title'] ?? '';
+      if (_subject.text.trim().isEmpty) _subject.text = res['subject'] ?? '';
+    } else {
+      final text = res as String;
+      if (text.trim().isEmpty) return;
+      parsed = SchemeParser.parse(text);
+    }
     if (parsed.isEmpty) {
-      toast(context, 'No numbered answers found. Lines should look like "1. B" or "2. photosynthesis; chlorophyll".', error: true);
+      toast(context, 'No numbered questions found. Lines should look like "1. B", "2(a) … 4" or "2. photosynthesis; chlorophyll".',
+          error: true);
       return;
     }
     setState(() {
@@ -87,7 +100,9 @@ class _SchemeEditorScreenState extends State<SchemeEditorScreen> {
       final existing = s.questions.map((q) => normQ(q.number)).toSet();
       s.questions.addAll(parsed.where((q) => !existing.contains(normQ(q.number))));
     });
-    toast(context, 'Added ${parsed.length} questions. Check each type and mark.');
+    final total = parsed.fold<double>(0, (a, q) => a + q.marks);
+    final ao = parsed.any((q) => q.hasAo);
+    toast(context, 'Added ${parsed.length} questions, ${fmtMark(total)} marks.${ao ? ' AO splits are suggested.' : ''} Check each one.');
   }
 
   @override
@@ -317,19 +332,62 @@ class _ImportSchemeSheet extends StatefulWidget {
 class _ImportSchemeSheetState extends State<_ImportSchemeSheet> {
   final _text = TextEditingController();
   bool _busy = false;
+  String _status = '';
+
+  static const readyMade = [
+    ('assets/schemes/7115_11_june2024.json', 'Business Studies 7115/11, Paper 1', 'June 2024 · 20 questions · 80 marks'),
+    ('assets/schemes/7115_02_specimen.json', 'Business Studies 7115/02, Paper 2', 'Specimen · 8 questions · 80 marks'),
+  ];
 
   Future<void> _ocr(Future<List<String>> Function() getPages) async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _status = 'Opening…';
+    });
     try {
       final pages = await getPages();
       if (pages.isEmpty) return;
-      final txt = (await OcrService.readPages(pages)).text;
+      final lines = <OcrLine>[];
+      for (var i = 0; i < pages.length; i++) {
+        if (mounted) setState(() => _status = 'Reading page ${i + 1} of ${pages.length}…');
+        final (p, _) = await OcrService.readUpright(pages[i], page: i);
+        lines.addAll(p.lines);
+      }
+      final txt = OcrService.rowsText(lines);
       _text.text = [_text.text.trim(), txt].where((e) => e.isNotEmpty).join('\n');
+      final n = SchemeParser.parse(_text.text).length;
+      _status = n == 0 ? 'Read the pages, but found no numbered questions. Check the text below.' : 'Found $n questions. Check the text, then create them.';
     } catch (e) {
+      _status = '';
       if (mounted) toast(context, 'Could not read the scheme: $e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _readyMade() async {
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text('Ready-made schemes', style: Theme.of(c).textTheme.titleLarge),
+          ),
+          for (final r in readyMade)
+            ListTile(
+              leading: const Icon(Icons.menu_book_rounded),
+              title: Text(r.$2),
+              subtitle: Text(r.$3),
+              onTap: () => Navigator.pop(c, r.$1),
+            ),
+          const SizedBox(height: 12),
+        ]),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    final data = jsonDecode(await rootBundle.loadString(pick)) as Map<String, dynamic>;
+    if (mounted) Navigator.pop(context, data);
   }
 
   @override
@@ -343,15 +401,21 @@ class _ImportSchemeSheetState extends State<_ImportSchemeSheet> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('Import marking scheme', style: t.titleLarge),
             const SizedBox(height: 4),
-            Text('Read the scheme from a scan, photo or PDF, or paste it. One answer per numbered line works best, '
-                'e.g. "1. B", "2. True", "3. 9.8 [2]", "4. chlorophyll; sunlight; carbon dioxide".',
+            Text('The app reads the text of your scheme and turns it into questions you can check. It works with '
+                'Cambridge mark schemes (1(a), marks, bullet points, levels) and simple keys like "1. B", "2. True", '
+                '"3. 9.8 [2]".',
                 style: t.bodySmall),
             const SizedBox(height: 14),
             Wrap(spacing: 8, runSpacing: 8, children: [
               ActionChip(
+                avatar: const Icon(Icons.menu_book_rounded, size: 18),
+                label: const Text('Ready-made'),
+                onPressed: _busy ? null : _readyMade,
+              ),
+              ActionChip(
                 avatar: const Icon(Icons.document_scanner_rounded, size: 18),
                 label: const Text('Scan'),
-                onPressed: _busy ? null : () => _ocr(() => OcrService.scanDocument(pageLimit: 10)),
+                onPressed: _busy ? null : () => _ocr(() => OcrService.scanDocument(pageLimit: 30)),
               ),
               ActionChip(
                 avatar: const Icon(Icons.photo_library_rounded, size: 18),
@@ -368,12 +432,14 @@ class _ImportSchemeSheetState extends State<_ImportSchemeSheet> {
                     : () => _ocr(() async {
                           final f = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
                           if (f.isEmpty) return <String>[];
+                          if (mounted) setState(() => _status = 'Opening the PDF…');
                           return OcrService.pdfToImages(await f.first.readAsBytes());
                         }),
               ),
             ]),
             const SizedBox(height: 14),
             if (_busy) const LinearProgressIndicator(),
+            if (_status.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_status, style: t.bodySmall)),
             const SizedBox(height: 8),
             TextField(
               controller: _text,

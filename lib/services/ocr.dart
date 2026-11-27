@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
+import 'package:image/image.dart' as img;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
@@ -41,6 +43,63 @@ class OcrService {
     } finally {
       await rec.close();
     }
+  }
+
+  /// Real words read on a page: a quick measure of how well it was read.
+  static int wordScore(String text) =>
+      RegExp(r'[A-Za-z]{3,}').allMatches(text).where((m) => RegExp(r'[aeiouyAEIOUY]').hasMatch(m.group(0)!)).length;
+
+  /// Like [readImage], but if the page reads badly it is also tried turned a
+  /// quarter-turn each way (PDF pages printed sideways, photos taken rotated),
+  /// and the best reading is kept. Returns the path actually read.
+  static Future<(OcrPage, String)> readUpright(String path, {int page = 0}) async {
+    final first = await readImage(path, page: page);
+    if (wordScore(first.text) >= 25) return (first, path);
+    var best = (first, path);
+    for (final turn in [90, 270, 180]) {
+      final out = '${path}_r$turn.jpg';
+      final ok = await compute(_rotate, (path, out, turn));
+      if (!ok) break;
+      final p = await readImage(out, page: page);
+      if (wordScore(p.text) > wordScore(best.$1.text) * 1.5 + 5) best = (p, out);
+    }
+    return best;
+  }
+
+  static bool _rotate((String, String, int) a) {
+    final src = img.decodeImage(File(a.$1).readAsBytesSync());
+    if (src == null) return false;
+    File(a.$2).writeAsBytesSync(img.encodeJpg(img.copyRotate(src, angle: a.$3), quality: 90));
+    return true;
+  }
+
+  /// Rebuilds table rows from line boxes: lines at the same height are joined
+  /// left to right, so "1(a) | Explain … | 8" comes out as one line, the way
+  /// mark-scheme tables are laid out.
+  static String rowsText(List<OcrLine> lines) {
+    final byPage = <int, List<OcrLine>>{};
+    for (final l in lines) {
+      byPage.putIfAbsent(l.page, () => []).add(l);
+    }
+    final out = StringBuffer();
+    for (final page in (byPage.keys.toList()..sort())) {
+      final ls = byPage[page]!..sort((a, b) => a.cy.compareTo(b.cy));
+      final hs = ls.map((l) => l.h).toList()..sort();
+      final tol = hs.isEmpty ? 10.0 : hs[hs.length ~/ 2] * 0.55;
+      final rows = <List<OcrLine>>[];
+      for (final l in ls) {
+        if (rows.isNotEmpty && (l.cy - rows.last.first.cy).abs() <= tol) {
+          rows.last.add(l);
+        } else {
+          rows.add([l]);
+        }
+      }
+      for (final r in rows) {
+        r.sort((a, b) => a.l.compareTo(b.l));
+        out.writeln(r.map((l) => l.text).join('   '));
+      }
+    }
+    return out.toString().trim();
   }
 
   static Future<(double, double)> imageSize(String path) async {

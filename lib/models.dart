@@ -263,11 +263,14 @@ class QuestionResult {
 class AoHighlight {
   final String ao; // "AO1".."AO4"
   final int page;
-  final double l, t, r, b;
-  const AoHighlight(this.ao, this.page, this.l, this.t, this.r, this.b);
-  Map<String, dynamic> toJson() => {'ao': ao, 'p': page, 'l': l, 't': t, 'r': r, 'b': b};
+  final double l, t, r, b; // b: the underline's height at its left end
+  final double s; // slope of the writing (dy/dx), 0 when level
+  const AoHighlight(this.ao, this.page, this.l, this.t, this.r, this.b, [this.s = 0]);
+  double get bRight => b + s * (r - l);
+  Map<String, dynamic> toJson() => {'ao': ao, 'p': page, 'l': l, 't': t, 'r': r, 'b': b, if (s != 0) 's': s};
   factory AoHighlight.fromJson(Map<String, dynamic> j) => AoHighlight(j['ao'] ?? 'AO1', j['p'] ?? 0,
-      (j['l'] as num).toDouble(), (j['t'] as num).toDouble(), (j['r'] as num).toDouble(), (j['b'] as num).toDouble());
+      (j['l'] as num).toDouble(), (j['t'] as num).toDouble(), (j['r'] as num).toDouble(), (j['b'] as num).toDouble(),
+      ((j['s'] ?? 0) as num).toDouble());
 }
 
 /// One line of text found on a scanned page, with its box in page pixels.
@@ -275,12 +278,16 @@ class OcrLine {
   final int page;
   final String text;
   final double l, t, r, b;
-  const OcrLine(this.page, this.text, this.l, this.t, this.r, this.b);
+  final double a; // slope of the line of writing (dy/dx): photos and handwriting are rarely level
+  const OcrLine(this.page, this.text, this.l, this.t, this.r, this.b, [this.a = 0]);
   double get h => b - t;
   double get cy => (t + b) / 2;
-  Map<String, dynamic> toJson() => {'p': page, 's': text, 'l': l, 't': t, 'r': r, 'b': b};
+  /// Height of the line's foot at [x]: the box bottom is its lowest point.
+  double baseAt(double x) => a < 0 ? b + a * (x - l) : b - a * (r - x);
+  Map<String, dynamic> toJson() => {'p': page, 's': text, 'l': l, 't': t, 'r': r, 'b': b, if (a != 0) 'a': a};
   factory OcrLine.fromJson(Map<String, dynamic> j) => OcrLine(j['p'] ?? 0, j['s'] ?? '',
-      (j['l'] as num).toDouble(), (j['t'] as num).toDouble(), (j['r'] as num).toDouble(), (j['b'] as num).toDouble());
+      (j['l'] as num).toDouble(), (j['t'] as num).toDouble(), (j['r'] as num).toDouble(), (j['b'] as num).toDouble(),
+      ((j['a'] ?? 0) as num).toDouble());
 }
 
 class StudentScript {

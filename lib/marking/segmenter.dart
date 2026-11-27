@@ -10,7 +10,7 @@ String normQ(String s) =>
 /// are not taken as new questions.
 class Segmenter {
   static final marker = RegExp(
-    r'(?:^|(?<=[\s;,]))(?:q(?:uestion)?\.?\s*)?(\d{1,3})[ \t]*(?:\(?([a-h])\)[ \t]*[.:\-]?|[.):\-](?![\d])(?:[ \t]*\(([a-h])\))?)|'
+    r'(?:^|(?<=[\s;,]))(?<!\b(?:reason|way|factor|point|step|stage|page|appendix|fig|figure|table|paper|level|source|example|advantage|disadvantage|method|idea|benefit|change|option)[ \t]{0,3})(?:q(?:uestion)?\.?\s*)?(\d{1,3})[ \t]*(?:\(?([a-h])\)[ \t]*[.:\-]?|[.):\-](?![\d])(?:[ \t]*\(([a-h])\))?)|'
     r'(?:^|(?<=\n))\s*\(?([a-h]|i{1,3}|iv|v)\)\s*',
     caseSensitive: false,
     multiLine: true,

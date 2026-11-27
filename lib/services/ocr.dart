@@ -29,7 +29,14 @@ class OcrService {
       for (final b in blocks) {
         for (final l in b.lines) {
           final r = l.boundingBox;
-          lines.add(OcrLine(page, l.text, r.left, r.top, r.right, r.bottom));
+          // Slope of the writing from the line's bottom corners, so underlines can follow it.
+          var slope = 0.0;
+          final cp = l.cornerPoints;
+          if (cp.length == 4 && (cp[2].x - cp[3].x).abs() > 20) {
+            slope = ((cp[2].y - cp[3].y) / (cp[2].x - cp[3].x)).clamp(-0.3, 0.3).toDouble();
+            if (slope.abs() < 0.008) slope = 0;
+          }
+          lines.add(OcrLine(page, l.text, r.left, r.top, r.right, r.bottom, slope));
         }
       }
       var (w, h) = await imageSize(path);

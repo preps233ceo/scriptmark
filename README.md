@@ -3,7 +3,7 @@
 Flutter Android app for teachers: set up a marking scheme, scan or upload student scripts, and mark them against the scheme.
 
 ## Install
-Copy `ScriptMark-1.3-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.3-universal.apk` if it will not install) to the phone and open it (allow "Install unknown apps" for your file manager or browser). Android 7.0+.
+Copy `ScriptMark-1.4-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.4-universal.apk` if it will not install) to the phone and open it (allow "Install unknown apps" for your file manager or browser). Android 7.0+.
 
 ## How marking works
 - **Rule marking (no AI, offline).** Each question has a type:
@@ -30,6 +30,7 @@ Copy `ScriptMark-1.3-arm64.apk` (most phones from 2017 on; use `ScriptMark-1.3-u
 
 ## Marked copy (red ink)
 Every script has a **marked copy** that looks hand-marked: red ticks and crosses beside each answer (placed using where the text was found on the page), a half-tick for part marks, small ticks over keyword points found, marks in the margin, short comments ("Ans: D", "Missing: carbon dioxide", or Claude's reason), and a circled total with a remark and your initials on page 1. Typed scripts are written onto a lined answer sheet first.
+On printed question papers the app tells the printed text (question wording, bullet lists, instructions, "Reason 1:" and "Explanation:" labels, page footers) from the student's writing, and only ever marks the writing. Each answer's marks go beside the answer on its own page, even when a question label could not be read, and every answer page gets red ink: an answer that runs onto the next page gets a tick there too. When marking by AO, each credited phrase is underlined along the slope of the writing, with a small tick and its K, App, An or Ev label.
 Turn on **Adjust** to drag any question's marks or tap to edit/hide its comment. Share one script as a PDF, or export the whole class from the scheme menu.
 
 ## Marking scheme import

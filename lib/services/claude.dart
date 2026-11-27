@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 
+import '../marking/printed.dart';
 import '../marking/segmenter.dart';
 import '../marking/red_ink.dart';
 import '../models.dart';
@@ -198,7 +199,10 @@ class ClaudeService {
           'marking points. When handwriting is unreadable, say so in the reason and use low confidence. '
           'In ao_marks, give 0 for every assessment objective the question does not list. In ao_evidence, '
           'for each AO mark given, quote the 2 to 8 words of the student\'s own writing (copied exactly as '
-          'written, one line of writing) that earned it; leave it empty when the question has no AOs.',
+          'written, one line of writing) that earned it; leave it empty when the question has no AOs. '
+          'Only ever quote or credit the student\'s handwriting: never the printed question, bullet lists, '
+          'instructions or answer-line labels such as "Reason 1:" or "Explanation:". Answers can run '
+          'over several pages; read every page.',
       'output_config': {
         'effort': 'medium',
         'format': {'type': 'json_schema', 'schema': _schema},
@@ -280,6 +284,7 @@ class ClaudeService {
 
   /// Applies Claude's marks to the script. Teacher overrides are kept.
   static void apply(ClaudeResult r, Scheme scheme, StudentScript script) {
+    List<bool>? printed;
     for (final q in scheme.questions) {
       final m = r.marks.where((m) => normQ(m.number) == normQ(q.number)).firstOrNull;
       if (m == null) continue;
@@ -295,9 +300,10 @@ class ClaudeService {
         };
         // Underline the quoted words where they were found on the scan.
         if (script.layout.isNotEmpty) {
+          printed ??= PrintedText.flags(script.layout, scheme);
           res.highlights = [
             for (final e in m.evidence)
-              if ((q.ao[e.$1] ?? 0) > 0) ?RedInk.locate(script.layout, e.$2, e.$1),
+              if ((q.ao[e.$1] ?? 0) > 0) ?RedInk.locate(script.layout, e.$2, e.$1, printed: printed),
           ];
         }
       }

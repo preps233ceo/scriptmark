@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import 'engine.dart';
+import 'printed.dart';
 import 'segmenter.dart';
 
 /// Builds and draws a "hand-marked" copy of a script: red-ink ticks, crosses,
@@ -90,6 +91,7 @@ class MarkedScript {
   final String remark;
   final String aoSummary; // e.g. "K 21/24  App 15/16 ...", empty if not marked by AO
   final List<({String qid, AoHighlight h})> highlights;
+  final List<({int page, Offset at, double unit})> seen; // ticks on run-on answer pages
   final String studentName;
   final String title;
   final bool synthetic;
@@ -101,6 +103,7 @@ class MarkedScript {
     required this.remark,
     this.aoSummary = '',
     this.highlights = const [],
+    this.seen = const [],
     required this.studentName,
     required this.title,
     required this.synthetic,
@@ -221,13 +224,16 @@ class RedInk {
 
   /// Finds [quote] in the OCR lines and returns an underline for it: the
   /// best-matching line, trimmed to the matched words.
-  static AoHighlight? locate(List<OcrLine> lines, String quote, String ao) {
+  /// Lines flagged in [printed] (question text, instructions) are never used.
+  static AoHighlight? locate(List<OcrLine> lines, String quote, String ao, {List<bool>? printed}) {
     final qw = MarkingEngine.normalize(quote).split(' ').where((w) => w.length > 1).toList();
     if (qw.isEmpty) return null;
     OcrLine? best;
     var bestScore = 0.0;
     var span = (0, 0);
-    for (final l in lines) {
+    for (var li = 0; li < lines.length; li++) {
+      if (printed != null && li < printed.length && printed[li]) continue;
+      final l = lines[li];
       final lw = MarkingEngine.normalize(l.text).split(' ');
       var hits = 0, first = -1, last = -1;
       for (var i = 0; i < lw.length; i++) {
@@ -250,7 +256,97 @@ class RedInk {
     final startC = words.take(span.$1).fold<int>(0, (a, w) => a + w.length + 1);
     final endC = words.take(span.$2 + 1).fold<int>(0, (a, w) => a + w.length + 1) - 1;
     final w = best.r - best.l;
-    return AoHighlight(ao, best.page, best.l + w * startC / chars, best.t, best.l + w * endC / chars, best.b);
+    final x0 = best.l + w * startC / chars;
+    return AoHighlight(ao, best.page, x0, best.t, best.l + w * endC / chars, best.baseAt(x0), best.a);
+  }
+
+  /// The line where each question's answer starts. Label hits come first;
+  /// on a printed question paper, questions run in order, so a hit out of
+  /// order (such as "Reason 4:" read as question 4) is dropped. A question
+  /// whose label was not read is found by its printed wording, else placed
+  /// on the next page that has writing but no question of its own.
+  static Map<String, int> _anchors(Scheme s, List<OcrLine> lines, List<bool> printed, List<({String qid, int line})> hits) {
+    final qs = s.questions;
+    final at = List<int?>.filled(qs.length, null);
+    final idx = {for (var i = 0; i < qs.length; i++) qs[i].id: i};
+    for (final h in hits) {
+      final k = idx[h.qid];
+      if (k != null) at[k] = h.line;
+    }
+    if (printed.any((p) => p)) {
+      var lastKept = -1;
+      for (var k = 0; k < qs.length; k++) {
+        if (at[k] == null) continue;
+        if (at[k]! <= lastKept) {
+          at[k] = null;
+        } else {
+          lastKept = at[k]!;
+        }
+      }
+    }
+    int lo(int k) {
+      for (var j = k - 1; j >= 0; j--) {
+        if (at[j] != null) return at[j]!;
+      }
+      return -1;
+    }
+
+    int hi(int k) {
+      for (var j = k + 1; j < qs.length; j++) {
+        if (at[j] != null) return at[j]!;
+      }
+      return lines.length;
+    }
+
+    // By the printed question wording.
+    for (var k = 0; k < qs.length; k++) {
+      if (at[k] != null) continue;
+      var best = -1;
+      var bestS = 0.6;
+      for (var i = lo(k) + 1; i < hi(k); i++) {
+        if (!printed[i]) continue;
+        final m = PrintedText.promptMatch(lines[i], qs[k]);
+        if (m > bestS) {
+          bestS = m;
+          best = i;
+        }
+      }
+      if (best >= 0) at[k] = best;
+    }
+
+    // By position: each run of missing questions shares the gap between found ones.
+    var k = 0;
+    while (k < qs.length) {
+      if (at[k] != null) {
+        k++;
+        continue;
+      }
+      var e = k;
+      while (e + 1 < qs.length && at[e + 1] == null) {
+        e++;
+      }
+      final a = lo(k), b = hi(e), need = e - k + 1;
+      final busy = {for (final v in at) if (v != null) lines[v].page};
+      final freePages = <int>[];
+      for (var i = a + 1; i < b; i++) {
+        final p = lines[i].page;
+        if (!busy.contains(p) && !freePages.contains(p) && lines.any((l) => l.page == p) &&
+            [for (var j = a + 1; j < b; j++) if (lines[j].page == p && !printed[j]) j].isNotEmpty) {
+          freePages.add(p);
+        }
+      }
+      for (var j = 0; j < need; j++) {
+        if (freePages.length >= need) {
+          at[k + j] = [for (var i = a + 1; i < b; i++) if (lines[i].page == freePages[j]) i].first;
+        } else if (b - a > 1) {
+          at[k + j] = a + 1 + ((b - a - 1) * j / need).floor();
+        } else {
+          at[k + j] = max(0, a);
+        }
+      }
+      k = e + 1;
+    }
+    return {for (var i = 0; i < qs.length; i++) if (at[i] != null) qs[i].id: at[i]!};
   }
 
   static MarkedScript build(Scheme scheme, StudentScript sc, {String teacher = ''}) {
@@ -306,6 +402,11 @@ class RedInk {
 
     final hits = sorted.isEmpty ? <({int start, int end, String qid})>[] : Segmenter.labelHits(text, scheme);
     final byQ = {for (final h in hits) h.qid: h};
+    // Printed question text and instructions: never ticked, underlined or written on.
+    final printed = synthetic ? List<bool>.filled(sorted.length, false) : PrintedText.flags(sorted, scheme);
+    final anchors = sorted.isEmpty
+        ? <String, int>{}
+        : _anchors(scheme, sorted, printed, [for (final h in hits) (qid: h.qid, line: lineAt(h.start))]);
     final marks = <QuestionInk>[];
     final fallbackY = <int, double>{};
 
@@ -323,6 +424,7 @@ class RedInk {
       final comment = r.hideComment ? null : (r.comment ?? autoComment(q, r));
       final seed = '${q.number}|${sc.studentName}'.hashCode;
       final h = byQ[q.id];
+      final a = anchors[q.id];
       final marginText = hasMark ? fmtMark(score) : '';
 
       late int page;
@@ -331,26 +433,33 @@ class RedInk {
       double commentSize = 0;
       final points = <Offset>[];
 
-      if (h != null) {
-        final first = lineAt(h.start);
-        final idx = hits.indexOf(h);
-        final next = idx + 1 < hits.length ? hits[idx + 1] : null;
-        var last = first;
-        double endX;
-        if (next != null && lineAt(next.start) == first) {
-          endX = xAt(first, next.start) - (sorted[first].r - sorted[first].l) / max(1, sorted[first].text.length);
-        } else {
-          final stopLine = next != null ? lineAt(next.start) - 1 : sorted.length - 1;
-          while (last + 1 <= stopLine &&
-              sorted[last + 1].page == sorted[first].page &&
-              last - first < 7 &&
-              sorted[last + 1].t - sorted[last].b < sorted[last].h * 2.2) {
-            last++;
-          }
-          endX = sorted[last].r;
+      if (a != null) {
+        // Where the next question starts: this answer ends before it.
+        var nextA = sorted.length;
+        for (final v in anchors.values) {
+          if (v > a && v < nextA) nextA = v;
         }
+        final idx = h == null ? -1 : hits.indexOf(h);
+        final nextHit = idx >= 0 && idx + 1 < hits.length ? hits[idx + 1] : null;
+        final inline = h != null && lineAt(h.start) == a && nextHit != null && lineAt(nextHit.start) == a;
+
+        // The student's own lines for this answer (printed question text left out).
+        final block = <int>[
+          if (!printed[a]) a,
+          for (var i = a + 1; i < nextA; i++)
+            if (!printed[i]) i,
+        ];
+        final first = block.isEmpty || inline ? a : block.first;
+        page = sorted[first].page;
+        var last = first;
+        for (final i in block) {
+          if (i > last && sorted[i].page == page) last = i;
+        }
+        if (inline) last = a;
+        final double endX = inline
+            ? xAt(a, nextHit.start) - (sorted[a].r - sorted[a].l) / max(1, sorted[a].text.length)
+            : sorted[last].r;
         final fl = sorted[first], ll = sorted[last];
-        page = fl.page;
         final pw = pages[page].width;
         u = pw / 100;
         final lh = max(ll.h, u * 2.2);
@@ -365,18 +474,23 @@ class RedInk {
           commentSize = u * 3.6 * avail / needed;
           commentAt = Offset(tick.dx + u * 4, tick.dy - u * 1.2);
         } else {
-          commentAt = Offset(max(fl.l, u * 4), ll.b + lh * 0.1);
+          // Under the answer, starting where its lines start, kept on the page.
+          final ls = [for (final i in block) if (sorted[i].page == page) sorted[i].l]..sort();
+          final left = ls.isEmpty ? fl.l : ls[ls.length ~/ 2];
+          final w = min(needed, pw * 0.8);
+          if (needed > w) commentSize = u * 3.6 * w / needed;
+          commentAt = Offset(min(max(left, u * 4), pw * 0.94 - w), ll.b + lh * 0.1);
         }
         if (!synthetic && comment != null) {
-          // On a real scan, keep the comment off the student's writing: if
-          // the usual spot is written on, look for blank paper near the answer.
+          // On a real scan, keep the comment off the paper's text and the
+          // student's writing: if the usual spot is written on, look for blank
+          // paper near the answer.
           final pageLines = sorted.where((l) => l.page == page).toList();
           final w = commentSize > 0 ? needed * commentSize / (u * 3.6) : min(needed, pw * 0.6);
           final here = Rect.fromLTWH(commentAt.dx, commentAt.dy, w, u * 4.2);
-          if (pageLines.any((l) => Rect.fromLTRB(l.l, l.t, l.r, l.b).overlaps(here))) {
-            final stopY = next != null && sorted[lineAt(next.start)].page == page
-                ? sorted[lineAt(next.start)].t
-                : pages[page].height * 0.92;
+          // Handwriting's tails hang below the read box, so give each line some room.
+          if (pageLines.any((l) => Rect.fromLTRB(l.l, l.t, l.r, l.b + max(l.h * 0.35, u * 0.8)).overlaps(here))) {
+            final stopY = nextA < sorted.length && sorted[nextA].page == page ? sorted[nextA].t : pages[page].height * 0.92;
             final size = Size(min(needed, pw * 0.6), u * 4.2);
             final spot = _blankSpot(pageLines, size, from: max(u * 2, fl.t - u * 8), to: stopY, pw: pw, u: u, near: tick) ??
                 // A full page: settle for any clear gap on it, such as the top edge.
@@ -388,14 +502,14 @@ class RedInk {
             }
           }
         }
-        if (next != null && lineAt(next.start) == first) {
+        if (inline) {
           // inline answers (e.g. "1. B  2. D"): comment above the answer instead
-          commentAt = Offset(xAt(first, h.end), fl.t - lh * 1.35);
-          margin = Offset(pw * 0.93, fl.cy);
+          commentAt = Offset(xAt(a, h.end), fl.t - lh * 1.35);
         }
         if (q.type == QuestionType.keywords) {
+          final pageBlock = inline ? [a] : [for (final i in block) if (sorted[i].page == page) i];
           for (final k in q.keywords) {
-            for (var li = first; li <= last; li++) {
+            for (final li in pageBlock) {
               final norm = sorted[li].text.toLowerCase();
               final hit = k.alternatives.map((a) => norm.indexOf(a.toLowerCase())).firstWhere((i) => i >= 0, orElse: () => -1);
               if (hit >= 0) {
@@ -407,7 +521,7 @@ class RedInk {
           }
         }
       } else {
-        // Label not found on the page: write the mark down the right margin.
+        // Nothing was read from the pages: write the mark down the right margin.
         page = 0;
         final pw = pages[0].width, ph = pages[0].height;
         u = pw / 100;
@@ -417,7 +531,6 @@ class RedInk {
         margin = Offset(pw * 0.93, y);
         commentAt = Offset(pw * 0.50, y + u * 2.6);
       }
-
       var ink = QuestionInk(
         qid: q.id,
         page: page,
@@ -442,6 +555,40 @@ class RedInk {
       marks.add(ink);
     }
 
+    // Underlines only ever go under the student's writing.
+    final printedBoxes = [
+      for (var i = 0; i < sorted.length; i++)
+        if (printed[i]) (page: sorted[i].page, r: Rect.fromLTRB(sorted[i].l, sorted[i].t, sorted[i].r, sorted[i].b)),
+    ];
+    bool onPrint(AoHighlight h) {
+      final hr = Rect.fromLTRB(h.l, h.t, h.r, h.b);
+      return printedBoxes.any((p) {
+        if (p.page != h.page || !p.r.overlaps(hr)) return false;
+        final o = p.r.intersect(hr);
+        return o.height > hr.height * 0.5 && o.width > hr.width * 0.5;
+      });
+    }
+
+    final highlights = [
+      for (final q in scheme.questions)
+        for (final h in sc.resultFor(q.id).highlights)
+          if (!synthetic && h.page < pages.length && !onPrint(h)) (qid: q.id, h: h),
+    ];
+
+    // Every answer page shows it was read: a page of writing with no other
+    // red ink (an answer running on from the page before) gets a tick.
+    final seen = <({int page, Offset at, double unit})>[];
+    if (!synthetic) {
+      for (var p = 1; p < pages.length; p++) {
+        if (marks.any((m) => m.page == p) || highlights.any((x) => x.h.page == p)) continue;
+        final own = [for (var i = 0; i < sorted.length; i++) if (!printed[i] && sorted[i].page == p) sorted[i]];
+        if (own.isEmpty) continue;
+        final ll = own.last;
+        final pu = pages[p].width / 100;
+        seen.add((page: p, at: Offset(min(ll.r + pu * 4, pages[p].width * 0.86), ll.cy - pu * 0.6), unit: pu));
+      }
+    }
+
     final total = sc.total(scheme);
     final tm = scheme.totalMarks == 0 ? 1.0 : scheme.totalMarks;
     return MarkedScript(
@@ -455,11 +602,8 @@ class RedInk {
         return [for (final k in aoKeys) if (t.max.containsKey(k)) '${aoShort[k]} ${fmtMark(t.got[k] ?? 0)}/${fmtMark(t.max[k]!)}']
             .join('   ');
       }(),
-      highlights: [
-        for (final q in scheme.questions)
-          for (final h in sc.resultFor(q.id).highlights)
-            if (!synthetic && h.page < pages.length) (qid: q.id, h: h),
-      ],
+      highlights: highlights,
+      seen: seen,
       studentName: sc.studentName,
       title: scheme.title,
       synthetic: synthetic,
@@ -483,7 +627,9 @@ class RedInkPainter {
     for (final q in m.marks.where((q) => q.page == page)) {
       final rnd = Random(q.seed);
       final h = q.unit * 4.2;
-      switch (q.kind) {
+      // Points already ticked along their underlines need no overall tick.
+      final pointsTicked = q.kind != MarkKind.zero && m.highlights.any((x) => x.qid == q.qid);
+      switch (pointsTicked ? MarkKind.unmarked : q.kind) {
         case MarkKind.full:
           _tick(c, q.tick, h, rnd, pen);
         case MarkKind.partial:
@@ -510,6 +656,10 @@ class RedInkPainter {
           y += q.unit * 3.1;
         }
       }
+    }
+
+    for (final s in m.seen.where((s) => s.page == page)) {
+      _tick(c, s.at, s.unit * 3.2, Random(s.at.dx.round() ^ s.at.dy.round()), pen);
     }
 
     for (final x in m.highlights.where((x) => x.h.page == page)) {
@@ -548,15 +698,24 @@ class RedInkPainter {
 
   /// Red underline beneath a phrase, with its AO label (K, App, An, Ev) at the end.
   static void paintHighlight(Canvas c, AoHighlight h, double u, Random rnd, Paint pen) {
+    // The underline follows the slope of the writing.
     final y = h.b + u * 0.25;
     final path = Path()..moveTo(h.l, y + _j(rnd, u * 0.2));
     final n = max(2, ((h.r - h.l) / (u * 6)).round());
     for (var i = 1; i <= n; i++) {
-      path.lineTo(h.l + (h.r - h.l) * i / n, y + _j(rnd, u * 0.25));
+      final x = h.l + (h.r - h.l) * i / n;
+      path.lineTo(x, y + h.s * (x - h.l) + _j(rnd, u * 0.25));
     }
     c.drawPath(path, pen..strokeWidth = u * 0.32);
+    // A small tick for the point, then its AO label.
+    final yr = h.bRight;
     final label = aoShort[h.ao] ?? h.ao;
-    _write(c, label, Offset(h.r + u * 0.5, h.b - u * 2.6), u * 3.0, rnd);
+    // u is 1% of the page width: if the writing runs to the edge, mark just under its end.
+    final atEdge = h.r + u * (3.6 + label.length * 1.5) > u * 99.5;
+    final x = atEdge ? u * (96.5 - label.length * 1.5) : h.r + u * 1.6;
+    final ly = atEdge ? yr + u * 2.6 : yr;
+    _tick(c, Offset(x, ly - u * 1.0), u * 2.4, rnd, pen);
+    _write(c, label, Offset(x + u * 1.6, ly - u * 2.8), u * 3.0, rnd);
   }
 
   static void _paintSheet(Canvas c, MarkedScript m, int page, PageSpec spec) {

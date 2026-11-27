@@ -1,9 +1,11 @@
 import 'package:scriptmark/services/ocr.dart';
 import 'package:scriptmark/marking/cambridge.dart';
 import 'dart:io';
+import 'dart:ui' show Rect;
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scriptmark/marking/engine.dart';
+import 'package:scriptmark/marking/printed.dart';
 import 'package:scriptmark/marking/red_ink.dart';
 import 'package:scriptmark/marking/segmenter.dart';
 import 'package:scriptmark/models.dart';
@@ -196,6 +198,96 @@ void main() {
         OcrLine(0, 'Award 1 mark', 80, 140, 200, 160),
       ];
       expect(OcrService.rowsText(lines), '1(a)   Explain two reasons   8\nAward 1 mark');
+    });
+  });
+  group('question paper scripts', () {
+    // A Cambridge-style answer booklet: printed question, "Reason 1:" lines,
+    // handwriting (taller boxes), and an answer that runs onto the next page.
+    Scheme scheme() => Scheme(title: 'P2', questions: [
+          Question(number: '1(a)', type: QuestionType.manual, marks: 8,
+              prompt: 'Explain two possible reasons why Bethany wants the business to remain small.'),
+          Question(number: '1(b)', type: QuestionType.manual, marks: 12,
+              prompt: 'Explain why the following three factors are important to Bethany when choosing a business partner:',
+              guidance: 'Explain why ... partner:\n• knowledge of new technology\n• experience in managing a health spa\n• capital to invest.\nLevel 3 ...'),
+          Question(number: '2(a)', type: QuestionType.manual, marks: 8,
+              prompt: 'Explain two reasons why it is important to Bethany to identify changes in customer preferences.'),
+        ]);
+    const lines = [
+      OcrLine(0, 'Candidates answer on the Question Paper.', 40, 500, 500, 520),
+      OcrLine(0, 'Write your Centre number, candidate number and name', 40, 560, 700, 580),
+      OcrLine(0, 'The number of marks is given in brackets [ ] at the end of each question', 40, 600, 800, 620),
+      OcrLine(1, '1 (a) Explain two possible reasons why Bethany wants the business to remain small.', 100, 100, 1100, 120),
+      OcrLine(1, 'Reason 1:', 150, 170, 260, 190),
+      OcrLine(1, 'Bethany is a sole trader', 300, 150, 900, 200),
+      OcrLine(1, 'Explanation:', 150, 260, 300, 280),
+      OcrLine(1, 'she does not have a partner to share profits', 320, 240, 1150, 290),
+      OcrLine(1, 'Reason 2:', 150, 400, 260, 420),
+      OcrLine(1, 'she is very busy', 300, 380, 800, 430),
+      OcrLine(2, '(b) Explain why the following three factors are important to Bethany when choosing a business', 100, 100, 1150, 120),
+      OcrLine(2, 'partner:', 120, 125, 200, 143),
+      OcrLine(2, 'Knowledge of new technology:', 150, 300, 420, 320),
+      OcrLine(2, 'customers want new technology in the spa', 440, 280, 1150, 330),
+      OcrLine(3, 'capital means the partner can invest a lot of money', 150, 200, 1100, 250),
+      OcrLine(3, 'Reason 4:', 150, 400, 260, 420),
+      OcrLine(3, 'so the business runs smoother', 300, 380, 1000, 430),
+      OcrLine(4, '2 (a) Explain two reasons why it is important to Bethany to identify changes in customer', 100, 100, 1150, 120),
+      OcrLine(4, 'preferences.', 120, 125, 230, 143),
+      OcrLine(4, 'Reason 1: to keep customers coming in', 150, 180, 1000, 230),
+    ];
+
+    test('"Reason 4:" is not question 4', () {
+      final s = Scheme(title: 't', questions: [
+        Question(number: '1', marks: 2),
+        Question(number: '4', marks: 2),
+      ]);
+      final hits = Segmenter.labelHits('1. Reason 4: it is cheaper\nWay 2: faster\n4. answer', s);
+      expect(hits.length, 2);
+      expect(hits[1].start, greaterThan(30));
+    });
+
+    test('printed question text, instructions and answer labels are recognised', () {
+      final p = PrintedText.flags(lines, scheme());
+      String flagged(bool v) => [for (var i = 0; i < lines.length; i++) if (p[i] == v) lines[i].text].join(' | ');
+      for (final t in ['Candidates', 'Write your', 'number of marks', '1 (a) Explain', 'Reason 1:', 'Explanation:', '(b) Explain', 'partner:', 'Knowledge of new technology:', 'preferences.']) {
+        expect(flagged(true), contains(t));
+      }
+      for (final t in ['sole trader', 'share profits', 'very busy', 'customers want', 'capital means', 'keep customers']) {
+        expect(flagged(false), contains(t));
+      }
+    });
+
+    test('marks go on the student\'s answers, on every page, never on the print', () {
+      final s = scheme();
+      final sc = StudentScript(schemeId: s.id, studentName: 'J', pagePaths: ['0', '1', '2', '3', '4'],
+          layout: lines, pageSizes: List.filled(5, [1240.0, 1754.0]), rawText: lines.map((l) => l.text).join('\n'));
+      for (final q in s.questions) {
+        sc.resultFor(q.id)
+          ..override = 4
+          ..comment = 'Good point';
+      }
+      // One underline on the printed question, one on handwriting.
+      sc.resultFor(s.questions[0].id).highlights.addAll([
+        AoHighlight('AO1', 1, 300, 100, 600, 120),
+        AoHighlight('AO1', 1, 300, 150, 700, 200),
+      ]);
+      final m = RedInk.build(s, sc);
+      final pagesOf = [for (final q in m.marks) q.page];
+      expect(pagesOf, [1, 2, 4]); // nothing on the cover; 2(a) found on its own page
+      expect(m.highlights.length, 1);
+      expect(m.highlights.single.h.t, 150);
+      // Page 3 (1(b) running on) is still marked.
+      expect(m.seen.map((x) => x.page), [3]);
+      final pf = PrintedText.flags(lines, s);
+      for (final q in m.marks) {
+        final c = Rect.fromLTWH(q.commentAt.dx, q.commentAt.dy, 200, q.unit * 4);
+        for (var i = 0; i < lines.length; i++) {
+          final l = lines[i];
+          if (pf[i] && l.page == q.page) {
+            expect(Rect.fromLTRB(l.l, l.t, l.r, l.b).overlaps(c), isFalse, reason: 'comment on printed "${l.text}"');
+          }
+        }
+        expect(q.margin.dy, greaterThan(140)); // beside the answer, not the question
+      }
     });
   });
 }
